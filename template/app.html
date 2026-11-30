@@ -6,21 +6,12 @@
 <title>番茄小说 · 书架</title>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%23c0392b'/%3E%3Cpath d='M9 9h14v3H9zm0 6h14v3H9zm0 6h9v3H9z' fill='%23fff'/%3E%3C/svg%3E">
 <style>
+  /* ---------- 主题（构建时由 theme.mjs 注入，与阅读器共用） ---------- */
+  /*__THEME_CSS__*/
+
   :root{
-    --bg:#faf8f5; --fg:#2b2724; --sub:#8a827a; --line:#e6e0d8;
-    --card:#ffffff; --accent:#c0392b; --sel:#f3ece4; --ok:#2d7a4a; --warn:#c47c20;
-    --shadow:0 2px 8px rgba(0,0,0,.09),0 8px 24px rgba(0,0,0,.05);
     --font:"Songti SC","STSong","SimSun","Noto Serif CJK SC",serif;
     --sans:"PingFang SC","Microsoft YaHei","Noto Sans CJK SC",sans-serif;
-  }
-  html[data-theme="dark"]{
-    --bg:#1a1a1c; --fg:#c9c6c1; --sub:#7d7973; --line:#302e2c;
-    --card:#212123; --accent:#e07a6a; --sel:#2b2927;
-    --shadow:0 2px 8px rgba(0,0,0,.4),0 8px 24px rgba(0,0,0,.3);
-  }
-  html[data-variant="warm"]{
-    --bg:#f7efe2; --fg:#3d3428; --sub:#8d7f68; --line:#e3d6bf;
-    --card:#fdf8ef; --accent:#a0522d; --sel:#efe3cf;
   }
   *{box-sizing:border-box;margin:0;padding:0}
   html,body{height:100%}
@@ -40,6 +31,24 @@
   h1{font-family:var(--font);font-size:18px;font-weight:600;letter-spacing:.04em;white-space:nowrap}
   .count{color:var(--sub);font-size:12px;white-space:nowrap}
   .spacer{flex:1}
+
+  /* ============ 主题菜单 ============ */
+  .themewrap{position:relative}
+  .theme-menu{
+    position:absolute;top:calc(100% + 8px);right:0;z-index:60;display:none;
+    background:var(--card);border:1px solid var(--line);border-radius:12px;
+    box-shadow:0 10px 34px rgba(0,0,0,.16);padding:10px;
+    grid-template-columns:repeat(2,minmax(96px,1fr));gap:6px;min-width:216px;
+  }
+  .theme-menu.show{display:grid}
+  .theme-item{
+    display:flex;align-items:center;gap:8px;padding:7px 9px;border-radius:8px;
+    border:1px solid var(--line);background:transparent;cursor:pointer;
+    font-size:12.5px;color:var(--fg);transition:border-color .15s,background .15s;
+  }
+  .theme-item:hover{background:var(--sel)}
+  .theme-item.on{border-color:var(--accent);background:var(--sel);font-weight:600}
+  .theme-item .sw{width:18px;height:18px;border-radius:5px;flex:0 0 auto}
 
   button{
     font-family:var(--sans);font-size:13px;color:var(--fg);background:transparent;
@@ -266,7 +275,10 @@
   <div class="spacer"></div>
   <button class="primary" id="btnAdd">+ 加书</button>
   <button id="btnUpdateAll">⟳ 追更</button>
-  <button class="icon" id="btnTheme" title="切换主题">◐</button>
+  <div class="themewrap">
+    <button class="icon" id="btnTheme" title="切换主题">◐</button>
+    <div class="theme-menu" id="themeMenu"></div>
+  </div>
 </header>
 
 <div class="toolbar" id="toolbar"></div>
@@ -351,20 +363,73 @@ function esc(s){
 }
 
 /* ================= 主题 ================= */
-const THEMES = ['light', 'warm', 'dark'];
+/* 主题清单由构建时注入（与阅读器同一份），偏好存磁盘不存浏览器 —— 换端口不会丢。 */
+/*__THEME_META__*/
+
+const THEME_IDS = THEMES.map(t => t.id);
+
 function applyTheme(){
-  document.documentElement.dataset.theme = S.theme === 'dark' ? 'dark' : 'light';
-  document.documentElement.dataset.variant = S.theme === 'warm' ? 'warm' : '';
+  document.documentElement.dataset.theme = S.theme;
 }
-$('#btnTheme').onclick = () => {
-  S.theme = THEMES[(THEMES.indexOf(S.theme) + 1) % THEMES.length];
-  applyTheme(); saveUI();
-  toast({light:'日间', warm:'暖色', dark:'夜间'}[S.theme]);
+function buildThemeMenu(){
+  const box = $('#themeMenu');
+  if (!box) return;
+  box.innerHTML = '';
+  for (const t of THEMES){
+    const b = document.createElement('button');
+    b.className = 'theme-item';
+    b.dataset.theme = t.id;
+    b.innerHTML = '<i class="sw" style="background:' + t.bg +
+      ';box-shadow:inset 0 0 0 2px ' + t.accent + '"></i><span>' + t.name + '</span>';
+    b.onclick = e => {
+      e.stopPropagation();
+      S.theme = t.id;
+      applyTheme(); saveTheme();
+      buildThemeMenu();
+      toast('主题：' + t.name);
+      $('#themeMenu').classList.remove('show');
+    };
+    if (t.id === S.theme) b.classList.add('on');
+    box.appendChild(b);
+  }
+}
+function saveTheme(){
+  fetch('/api/prefs', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ theme: S.theme }),
+  }).catch(() => {});
+  saveUI();
+}
+$('#btnTheme').onclick = e => {
+  e.stopPropagation();
+  const m = $('#themeMenu');
+  if (!m) return;
+  buildThemeMenu();
+  m.classList.toggle('show');
 };
+document.addEventListener('click', e => {
+  const m = $('#themeMenu');
+  if (m && m.classList.contains('show') && !m.contains(e.target) && e.target.id !== 'btnTheme'){
+    m.classList.remove('show');
+  }
+});
+async function loadPrefs(){
+  try {
+    const r = await fetch('/api/prefs', { cache: 'no-store' });
+    if (!r.ok) return;
+    const p = await r.json();
+    if (p && THEME_IDS.includes(p.theme)) S.theme = p.theme;
+  } catch {}
+  applyTheme();
+  buildThemeMenu();
+}
 
 function saveUI(){
-  localStorage.setItem(KEY, JSON.stringify({ theme: S.theme, filter: S.filter }));
-  if (S.q) localStorage.setItem(KEY + '-q', S.q); else localStorage.removeItem(KEY + '-q');
+  // 浏览器侧只留筛选和搜索这类"当前视图"状态；主题以磁盘为准
+  try {
+    localStorage.setItem(KEY, JSON.stringify({ filter: S.filter }));
+    if (S.q) localStorage.setItem(KEY + '-q', S.q); else localStorage.removeItem(KEY + '-q');
+  } catch {}
 }
 
 /* ================= 数据 ================= */
@@ -832,13 +897,15 @@ function connectSSE(){
 /* ================= 启动 ================= */
 (function init(){
   try {
+    // 浏览器侧只恢复"当前视图"（筛选/搜索）。主题以磁盘为准，下面 loadPrefs 拉。
     const ui = JSON.parse(localStorage.getItem(KEY) || '{}');
-    if (ui.theme) S.theme = ui.theme;
     if (ui.filter) S.filter = ui.filter;
     S.q = localStorage.getItem(KEY + '-q') || '';
   } catch {}
 
   applyTheme();
+  buildThemeMenu();
+  loadPrefs();          // 磁盘上的主题，端口变了也能拿到
   loadShelf();
   connectSSE();
 

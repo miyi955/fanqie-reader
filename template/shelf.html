@@ -5,19 +5,12 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>我的书架</title>
 <style>
+  /* 主题配色由构建时注入，与桌面版书架/阅读器同一份来源 */
+  /*__THEME_CSS__*/
+
   :root{
-    --bg:#faf8f5; --fg:#2b2724; --sub:#8a827a; --line:#e6e0d8;
-    --card:#ffffff; --accent:#c0392b; --sel:#f3ece4;
     --font:"Songti SC","STSong","SimSun","Noto Serif CJK SC",serif;
     --sans:"PingFang SC","Microsoft YaHei","Noto Sans CJK SC",sans-serif;
-  }
-  html[data-theme="dark"]{
-    --bg:#1a1a1c; --fg:#c9c6c1; --sub:#7d7973; --line:#302e2c;
-    --card:#212123; --accent:#e07a6a; --sel:#2b2927;
-  }
-  html[data-variant="warm"]{
-    --bg:#f7efe2; --fg:#3d3428; --sub:#8d7f68; --line:#e3d6bf;
-    --card:#fdf8ef; --accent:#a0522d; --sel:#efe3cf;
   }
   *{box-sizing:border-box;margin:0;padding:0}
   body{
@@ -171,17 +164,21 @@ let ui = { theme: 'light', filter: 'all', q: '' };
 try { Object.assign(ui, JSON.parse(localStorage.getItem(KEY) || '{}')); } catch(e){}
 
 /* ---------- 主题 ---------- */
-const THEMES = ['light', 'warm', 'dark'];
+/* 主题清单由构建时注入，与桌面版共用同一份 */
+/*__THEME_META__*/
+const THEME_IDS = THEMES.map(t => t.id);
+if (!THEME_IDS.includes(ui.theme)) ui.theme = THEME_IDS[0];
+
 function applyTheme(){
-  const t = ui.theme;
-  document.documentElement.dataset.theme = t === 'dark' ? 'dark' : 'light';
-  document.documentElement.dataset.variant = t === 'warm' ? 'warm' : '';
-  localStorage.setItem(KEY, JSON.stringify(ui));
+  document.documentElement.dataset.theme = ui.theme;
+  try { localStorage.setItem(KEY, JSON.stringify(ui)); } catch(e){}
 }
 $('#btnTheme').onclick = () => {
-  ui.theme = THEMES[(THEMES.indexOf(ui.theme) + 1) % THEMES.length];
+  // 离线单文件书架没有服务端，主题只能存在本地；这也是它不用色块面板的原因
+  ui.theme = THEME_IDS[(THEME_IDS.indexOf(ui.theme) + 1) % THEME_IDS.length];
   applyTheme();
-  toast({light:'日间', warm:'暖色', dark:'夜间'}[ui.theme]);
+  const t = THEMES.find(x => x.id === ui.theme);
+  toast('主题：' + (t ? t.name : ui.theme));
 };
 
 /* ---------- 提示 ---------- */

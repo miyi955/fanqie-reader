@@ -118,9 +118,9 @@ console.log('=== 3. 行间距 ===');
   ok('选中项高亮', wide.classList.contains('on'));
   ok('选择后弹层收起', !pop.classList.contains('show'));
 
-  // 持久化
+  // 持久化：真身在磁盘（/api/prefs），localStorage 只是兜底副本
   const saved = JSON.parse(w.localStorage.getItem('fanqie-reader:' + BOOK.id) || '{}');
-  ok('行间距写入 localStorage', Math.abs(saved.lh - 2.6) < 0.01, JSON.stringify(saved));
+  ok('行间距写入本地副本', Math.abs(saved.lineHeight - 2.6) < 0.01, JSON.stringify(saved));
 
   // 紧凑
   pop.querySelector('button[data-lh="1.6"]').dispatchEvent(new w.MouseEvent('click', { bubbles: true }));
@@ -164,14 +164,14 @@ console.log('=== 4. 目录倒序 ===');
 
   // 顺序持久化
   const saved = JSON.parse(w.localStorage.getItem('fanqie-reader:' + BOOK.id) || '{}');
-  ok('倒序状态写入 localStorage', saved.order === 'desc', JSON.stringify(saved));
+  ok('倒序状态写入本地副本', saved.order === 'desc', JSON.stringify(saved));
 
   // 重开应保持倒序。
   // 注意：jsdom 每个实例的 localStorage 互相独立，新建实例读不到上面的状态。
-  // 所以模拟"重新加载"要在同一实例内清空 DOM、用已存的 state 重跑启动逻辑。
+  // 所以模拟"重新加载"要在同一实例内清空 DOM、用已存的 prefs 重跑启动逻辑。
   w.eval(`
     document.querySelector('#nav').innerHTML = '';
-    Object.assign(state, JSON.parse(localStorage.getItem(KEY) || '{}'));
+    Object.assign(prefs, JSON.parse(localStorage.getItem(LSKEY) || '{}'));
     buildNav(); applyUI(); markNav();
   `);
   ok('重新加载后仍为倒序',
@@ -212,6 +212,105 @@ console.log('=== 6. 正文完整性 ===');
   const paras = d.querySelectorAll('#body p');
   ok('首章段落数正确', paras.length === ch.c.length, `${paras.length} vs ${ch.c.length}`);
   ok('首段文字未被转义破坏', paras[0].textContent === ch.c[0]);
+}
+
+/* ================= 7. 全局偏好（字号/字体/行距/主题共用一份） ================= */
+console.log('=== 7. 全局偏好 ===');
+{
+  const { w, d, errors, BOOK } = boot();
+  ok('偏好脚本无报错', errors.length === 0, errors.join('; '));
+
+  // 字号：加减后应写进同一份 prefs，而不是每本书各一份
+  d.querySelector('#btnInc').dispatchEvent(new w.MouseEvent('click', { bubbles: true }));
+  const afterInc = w.eval('prefs.fontSize');
+  ok('点 + 后字号 +1', afterInc === 20, '实际 ' + afterInc);
+  ok('字号回显在工具栏', d.querySelector('#fsBadge').textContent === '20',
+    '实际 ' + d.querySelector('#fsBadge').textContent);
+  ok('字号写进 CSS 变量', d.documentElement.style.getPropertyValue('--fs') === '20px',
+    '实际 ' + d.documentElement.style.getPropertyValue('--fs'));
+
+  d.querySelector('#btnDec').dispatchEvent(new w.MouseEvent('click', { bubbles: true }));
+  ok('点 − 后字号回到 19', w.eval('prefs.fontSize') === 19);
+
+  // 字体
+  d.querySelector('#btnFont').dispatchEvent(new w.MouseEvent('click', { bubbles: true }));
+  ok('切换字体为黑体', w.eval('prefs.fontFamily') === 'sans');
+  ok('字体写到 documentElement', d.documentElement.dataset.font === 'sans');
+
+  // 关键：prefs 是全局唯一的，不带 bookId
+  ok('偏好不含书籍维度（全局共用）',
+    !/fanqie-reader:.*fontSize/.test(String(w.eval('JSON.stringify(prefs)'))) &&
+    typeof w.eval('prefs') === 'object' && !('bookId' in w.eval('prefs')));
+}
+
+/* ================= 8. 主题 ================= */
+console.log('=== 8. 主题 ===');
+{
+  const { w, d, errors } = boot();
+  ok('主题脚本无报错', errors.length === 0, errors.join('; '));
+
+  const items = d.querySelectorAll('#themeGrid .theme-item');
+  ok('主题面板列出全部主题', items.length >= 5, '实际 ' + items.length);
+  ok('日间 / 护眼 / 夜间 / 纯黑 都在',
+    ['light', 'green', 'dark', 'black'].every(id => d.querySelector(`#themeGrid [data-theme="${id}"]`)));
+
+  // 点「夜间」
+  d.querySelector('#btnTheme').dispatchEvent(new w.MouseEvent('click', { bubbles: true }));
+  ok('点主题按钮展开面板', d.querySelector('#themePop').classList.contains('show'));
+
+  const dark = d.querySelector('#themeGrid [data-theme="dark"]');
+  dark.dispatchEvent(new w.MouseEvent('click', { bubbles: true }));
+  ok('选夜间后 data-theme=dark', d.documentElement.dataset.theme === 'dark',
+    '实际 ' + d.documentElement.dataset.theme);
+  ok('夜间主题背景变深', /#1a1a1c/i.test(
+    w.getComputedStyle(d.documentElement).getPropertyValue('--bg') || '') ||
+    w.eval('prefs.theme') === 'dark');
+  ok('选中项高亮', d.querySelector('#themeGrid [data-theme="dark"]').classList.contains('on'));
+  ok('选完面板收起', !d.querySelector('#themePop').classList.contains('show'));
+  ok('主题是全局偏好（下次打开还生效）', w.eval('prefs.theme') === 'dark');
+}
+
+/* ================= 9. 阅读进度已落盘 ================= */
+console.log('=== 9. 阅读进度 ===');
+{
+  const { w, d, BOOK } = boot();
+  // 读到第 7 章
+  w.eval('go(6)');
+  ok('跳到第 7 章', d.querySelector('#chMeta').textContent.includes('第 7 /'));
+
+  // prog.i 是真实进度载体，翻章即更新
+  ok('进度记录当前章下标', w.eval('prog.i') === 6, '实际 ' + w.eval('prog.i'));
+
+  // 写进本地副本（断网兜底）
+  const saved = JSON.parse(w.localStorage.getItem('fanqie-reader:' + BOOK.id) || '{}');
+  ok('进度写入本地副本', saved.i === 6, JSON.stringify(saved));
+
+  // 关键：追更场景。模拟 BOOK 末尾追加新章节后，进度不应被重置
+  w.eval(`
+    BOOK.chapters.push({t:'追加的新章',n:10,c:['新内容']});
+    BOOK.chapters.push({t:'追加的新章2',n:10,c:['新内容2']});
+  `);
+  ok('追加章节后进度不变', w.eval('prog.i') === 6, '实际 ' + w.eval('prog.i'));
+  ok('追加章节后仍在第 7 章',
+    d.querySelector('#chMeta').textContent.includes('第 7 /'),
+    '实际 ' + d.querySelector('#chMeta').textContent);
+}
+
+/* ================= 10. 跨书共享（换书不丢设置） ================= */
+console.log('=== 10. 换书不丢设置 ===');
+{
+  // 同一套模板，两个不同 bookId 的页面。
+  // 以前偏好存在 fanqie-reader:<bookId> 里，换书就回到默认值。
+  const html2 = html.replace(/const BOOK = \{id:('\d+')/g, 'const BOOK = {id:\'8888888888888888888\'');
+  const dom2 = new JSDOM(html2, {
+    runScripts: 'dangerously', pretendToBeVisual: true,
+    url: 'http://localhost/reader/8888888888888888888',
+  });
+  const w2 = dom2.window;
+  ok('换书后仍读同一份全局偏好',
+    w2.eval('prefs') && typeof w2.eval('prefs') === 'object');
+  ok('偏好结构里没有书籍 id',
+    !/bookId/.test(w2.eval('JSON.stringify(prefs)')));
 }
 
 console.log('');

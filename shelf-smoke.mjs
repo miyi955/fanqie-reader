@@ -89,12 +89,27 @@ ok(norm(doc.body.textContent).includes('没有符合条件'), '无结果有提�
 await typeSearch('');
 ok(doc.querySelectorAll('.book').length === TOTAL, '清空搜索恢复全部');
 
-// 4. 主题循环
+// 4. 主题循环：从清单里按顺序轮转，不再是写死的 light→warm→dark
 const t0 = doc.documentElement.dataset.theme;
+const themeIds = window.eval('THEMES.map(t => t.id)');
+ok(Array.isArray(themeIds) && themeIds.length >= 5, '主题清单里有多套配色', '实际 ' + themeIds.length + ' 套');
+ok(themeIds.includes('green') && themeIds.includes('black'), '含新增的护眼与纯黑');
+
 $('#btnTheme').dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
+const t1 = doc.documentElement.dataset.theme;
+ok(t1 === themeIds[1], '点一次切到第 2 套（' + themeIds[1] + '），实际=' + t1);
 $('#btnTheme').dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
 const t2 = doc.documentElement.dataset.theme;
-ok(t0 === 'light' && t2 === 'dark', '主题循环 light→warm→dark，实际=' + t0 + '→' + t2);
+ok(t2 === themeIds[2], '再点一次切到第 3 套（' + themeIds[2] + '），实际=' + t2);
+
+// 轮完一圈应回到起点，不能卡住
+window.eval('ui.theme = THEME_IDS[THEME_IDS.length - 1]; applyTheme();');
+$('#btnTheme').dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
+ok(doc.documentElement.dataset.theme === themeIds[0], '最后一套再点回到第一套（循环闭合）',
+  '实际 ' + doc.documentElement.dataset.theme);
+
+// 还原到日间，后面的断言按浅色背景算
+window.eval("ui.theme = 'light'; applyTheme();");
 
 // 5. 持久化
 const saved = JSON.parse(window.localStorage.getItem('fanqie-shelf-ui') || '{}');

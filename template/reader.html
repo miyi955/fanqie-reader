@@ -6,21 +6,16 @@
 <title>__TITLE__</title>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%23c0392b'/%3E%3Cpath d='M9 9h14v3H9zm0 6h14v3H9zm0 6h9v3H9z' fill='%23fff'/%3E%3C/svg%3E">
 <style>
+  /* ---------- 主题（构建时由 theme.mjs 注入，与书架共用） ---------- */
+  /*__THEME_CSS__*/
+
   :root{
-    --bg:#faf8f5; --fg:#2b2724; --sub:#8a827a; --line:#e6e0d8;
-    --card:#ffffff; --accent:#c0392b; --sel:#f3ece4;
-    --font:"Songti SC","STSong","SimSun","Noto Serif CJK SC",serif;
+    --font-serif:"Songti SC","STSong","SimSun","Noto Serif CJK SC",serif;
+    --font-sans:"PingFang SC","Microsoft YaHei","Noto Sans CJK SC",sans-serif;
+    --font:var(--font-serif);
     --fs:19px; --lh:1.95;
   }
-  html[data-theme="dark"]{
-    --bg:#1a1a1c; --fg:#c9c6c1; --sub:#7d7973; --line:#302e2c;
-    --card:#212123; --accent:#e07a6a; --sel:#2b2927;
-  }
-  html[data-theme="sepia"]{
-    --bg:#f2e8d5; --fg:#3d3428; --sub:#8d7f68; --line:#ddd0b8;
-    --card:#f7efdf; --accent:#a0522d; --sel:#e8dcc4;
-  }
-  html[data-font="sans"]{ --font:"PingFang SC","Microsoft YaHei","Noto Sans CJK SC",sans-serif; }
+  html[data-font="sans"]{ --font:var(--font-sans); }
   *{box-sizing:border-box;margin:0;padding:0}
   html,body{height:100%}
   body{
@@ -47,10 +42,16 @@
   button.icon{padding:5px 9px;line-height:1}
   button.on{background:var(--accent);color:#fff;border-color:var(--accent)}
 
+  /* 当前字号常显，不然连按加减不知道到了多少 */
+  .fs-badge{
+    font-size:12px;color:var(--sub);min-width:22px;text-align:center;
+    font-variant-numeric:tabular-nums;user-select:none;
+  }
+
   /* 返回书架：应用窗口没有地址栏和后退键，必须有个显式入口 */
   #btnBack{font-size:15px;padding:4px 11px}
 
-  /* 行间距选择弹层 */
+  /* 行间距 / 主题 选择弹层 */
   .lh-pop{
     position:fixed;top:58px;right:16px;z-index:45;display:none;
     background:var(--card);border:1px solid var(--line);border-radius:10px;
@@ -61,6 +62,25 @@
   .lh-pop > span{font-size:12px;color:var(--sub);margin-right:2px}
   .lh-pop button{padding:4px 10px;font-size:12.5px}
   .lh-pop button.on{background:var(--accent);color:#fff;border-color:var(--accent)}
+
+  /* 主题面板：色块 + 名字，比循环切换直观 */
+  .theme-pop{
+    position:fixed;top:58px;right:16px;z-index:45;display:none;
+    background:var(--card);border:1px solid var(--line);border-radius:12px;
+    box-shadow:0 10px 34px rgba(0,0,0,.16);padding:12px;
+    max-width:min(360px,92vw);
+  }
+  .theme-pop.show{display:block}
+  .theme-pop .ttl{font-size:12px;color:var(--sub);margin-bottom:10px}
+  .theme-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(88px,1fr));gap:8px}
+  .theme-item{
+    display:flex;align-items:center;gap:7px;padding:7px 9px;border-radius:8px;
+    border:1px solid var(--line);background:transparent;cursor:pointer;
+    font-size:12.5px;color:var(--fg);transition:border-color .15s,background .15s;
+  }
+  .theme-item:hover{background:var(--sel)}
+  .theme-item.on{border-color:var(--accent);background:var(--sel);font-weight:600}
+  .theme-item .sw{width:18px;height:18px;border-radius:5px;flex:0 0 auto}
 
   /* 目录排序切换 */
   .side-meta{align-items:center}
@@ -136,8 +156,9 @@
   <button class="icon" id="btnMenu" title="目录 (T)">☰</button>
   <div class="hd-title" id="hdTitle">__TITLE__<small id="hdAuthor">__AUTHOR__</small></div>
   <div class="tools">
-    <button class="icon" id="btnFont" title="字体">Aa</button>
+    <button class="icon" id="btnFont" title="切换字体（宋体 / 黑体）">Aa</button>
     <button class="icon" id="btnDec" title="缩小字号">−</button>
+    <span class="fs-badge" id="fsBadge" title="当前字号">19</span>
     <button class="icon" id="btnInc" title="放大字号">+</button>
     <button class="icon" id="btnLh" title="行间距">≡</button>
     <button class="icon" id="btnTheme" title="主题">◐</button>
@@ -151,6 +172,11 @@
   <button data-lh="1.95">标准</button>
   <button data-lh="2.2">较松</button>
   <button data-lh="2.6">宽松</button>
+</div>
+
+<div class="theme-pop" id="themePop">
+  <div class="ttl">主题（书架与阅读器共用）</div>
+  <div class="theme-grid" id="themeGrid"></div>
 </div>
 
 <aside id="side">
@@ -185,38 +211,143 @@
 
 <script>
 const BOOK = /*__BOOK_DATA__*/null;
+/* 主题清单由构建时注入，与书架同一份来源 */
+/*__THEME_META__*/
 
 const $ = s => document.querySelector(s);
 const nav = $('#nav'), main = $('#main'), body = $('#body');
-const KEY = 'fanqie-reader:' + BOOK.id;
+/** localStorage 仅作兜底：端口一变 origin 就变，这里的东西会全丢。真身存在磁盘上。 */
+const LSKEY = 'fanqie-reader:' + BOOK.id;
 
-let state = { i:0, fs:19, lh:1.95, theme:'light', font:'serif', side:true, order:'asc', scrolls:{} };
-try { Object.assign(state, JSON.parse(localStorage.getItem(KEY) || '{}')); } catch(e){}
-if (state.i >= BOOK.chapters.length) state.i = 0;
-if (state.order !== 'desc') state.order = 'asc';
-if (!(state.lh >= 1.2 && state.lh <= 3)) state.lh = 1.95;
+/** 全局偏好（字号/字体/行距/主题/侧栏/目录序），与书架共用 */
+let prefs = { theme:'light', fontSize:19, lineHeight:1.95, fontFamily:'serif', sidebar:true, order:'asc' };
+/** 本书进度：读到第几章 + 章内滚动位置 */
+let prog = { i:0, scrolls:{} };
 
-/* ---------- 主题 / 字号 / 行间距 ---------- */
+let state = { i:0 };
+
+/* ---------- 偏好 ---------- */
+function readLocalFallback(){
+  try { return JSON.parse(localStorage.getItem(LSKEY) || '{}') || {}; } catch { return {}; }
+}
+
+function normPrefs(p = {}){
+  const out = { ...prefs };
+  if (THEMES.some(t => t.id === p.theme)) out.theme = p.theme;
+  if (Number.isFinite(p.fontSize)) out.fontSize = Math.min(34, Math.max(13, Math.round(p.fontSize)));
+  if (Number.isFinite(p.lineHeight)) out.lineHeight = Math.min(3, Math.max(1.2, Number(p.lineHeight)));
+  if (p.fontFamily === 'serif' || p.fontFamily === 'sans') out.fontFamily = p.fontFamily;
+  if (typeof p.sidebar === 'boolean') out.sidebar = p.sidebar;
+  if (p.order === 'asc' || p.order === 'desc') out.order = p.order;
+  return out;
+}
+
+async function loadPrefsRemote(){
+  try {
+    const r = await fetch('/api/prefs', { cache: 'no-store' });
+    if (!r.ok) return null;
+    return await r.json();
+  } catch { return null; }
+}
+
+/** 写回磁盘。失败不打断阅读：本地的 state 已经生效了。
+ *  fetch 本身也可能不存在（老浏览器 / jsdom），同样不能让它把后面的 UI 逻辑带崩，
+ *  所以整段包在 try 里，只有发出去的动作被跳过。 */
+function pushPrefs(patch){
+  prefs = normPrefs(patch);
+  applyUI();
+  persistLocal();
+  try {
+    const p = fetch('/api/prefs', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(patch),
+    });
+    if (p && typeof p.catch === 'function') p.catch(() => {});
+  } catch {}
+}
+
+/** 兜底：磁盘不可用时，至少本次会话内 local 还能记住 */
+function persistLocal(){
+  try {
+    localStorage.setItem(LSKEY, JSON.stringify({
+      theme: prefs.theme, fontFamily: prefs.fontFamily, fontSize: prefs.fontSize,
+      lineHeight: prefs.lineHeight, order: prefs.order, sidebar: prefs.sidebar,
+      i: prog.i, scrolls: prog.scrolls,
+    }));
+  } catch {}
+}
+
+/* ---------- 进度 ---------- */
+let progTimer = null;
+/** 进度写盘做节流：滚动时每 400ms 最多一次，翻章立即写 */
+function pushProgress(now = false){
+  const payload = { i: prog.i, scroll: prog.scrolls[prog.i] || 0 };
+  persistLocal();
+  clearTimeout(progTimer);
+  const send = () => {
+    try {
+      const p = fetch('/api/progress', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ bookId: BOOK.id, ...payload }),
+      });
+      if (p && typeof p.catch === 'function') p.catch(() => {});
+    } catch {}
+  };
+  if (now) { progTimer = null; send(); }
+  else progTimer = setTimeout(send, 400);
+}
+
+async function loadProgressRemote(){
+  try {
+    const r = await fetch('/api/progress?id=' + encodeURIComponent(BOOK.id), { cache: 'no-store' });
+    if (!r.ok) return null;
+    return await r.json();
+  } catch { return null; }
+}
+
 function applyUI(){
-  document.documentElement.dataset.theme = state.theme;
-  document.documentElement.dataset.font = state.font;
-  document.documentElement.style.setProperty('--fs', state.fs + 'px');
-  document.documentElement.style.setProperty('--lh', String(state.lh));
-  $('#btnFont').classList.toggle('on', state.font === 'sans');
-  if (state.side) { $('#side').classList.remove('hide'); main.classList.remove('full'); }
+  document.documentElement.dataset.theme = prefs.theme;
+  document.documentElement.dataset.font = prefs.fontFamily;
+  document.documentElement.style.setProperty('--fs', prefs.fontSize + 'px');
+  document.documentElement.style.setProperty('--lh', String(prefs.lineHeight));
+  $('#btnFont').classList.toggle('on', prefs.fontFamily === 'sans');
+  $('#fsBadge').textContent = prefs.fontSize;
+  if (prefs.sidebar) { $('#side').classList.remove('hide'); main.classList.remove('full'); }
   else { $('#side').classList.add('hide'); main.classList.add('full'); }
-  // 行间距弹层里的选中态
   document.querySelectorAll('#lhPop button[data-lh]').forEach(b => {
-    b.classList.toggle('on', Math.abs(Number(b.dataset.lh) - state.lh) < 0.01);
+    b.classList.toggle('on', Math.abs(Number(b.dataset.lh) - prefs.lineHeight) < 0.01);
   });
-  $('#btnOrder').textContent = state.order === 'asc' ? '正序 ↑' : '倒序 ↓';
+  $('#btnOrder').textContent = prefs.order === 'asc' ? '正序 ↑' : '倒序 ↓';
+  document.querySelectorAll('#themeGrid .theme-item').forEach(b => {
+    b.classList.toggle('on', b.dataset.theme === prefs.theme);
+  });
 }
-function save(){
-  try { localStorage.setItem(KEY, JSON.stringify(state)); } catch(e){}
-}
+
 function toast(msg){
   const h = $('#hint'); h.textContent = msg; h.classList.add('show');
   clearTimeout(toast._t); toast._t = setTimeout(()=>h.classList.remove('show'), 1400);
+}
+
+/* ---------- 主题面板 ---------- */
+function buildThemeGrid(){
+  const grid = $('#themeGrid');
+  grid.innerHTML = '';
+  for (const t of THEMES){
+    const b = document.createElement('button');
+    b.className = 'theme-item';
+    b.dataset.theme = t.id;
+    b.innerHTML = '<i class="sw" style="background:' + t.bg +
+      ';box-shadow:inset 0 0 0 2px ' + t.accent + '"></i>' +
+      '<span>' + t.name + '</span>';
+    b.onclick = () => {
+      pushPrefs({ theme: t.id });
+      toast('主题：' + t.name);
+      $('#themePop').classList.remove('show');
+    };
+    grid.appendChild(b);
+  }
 }
 
 /* ---------- 目录 ---------- */
@@ -226,7 +357,7 @@ function buildNav(){
   const n = BOOK.chapters.length;
   const idxs = [];
   for (let i = 0; i < n; i++) idxs.push(i);
-  if (state.order === 'desc') idxs.reverse();
+  if (prefs.order === 'desc') idxs.reverse();
 
   const frag = document.createDocumentFragment();
   for (const i of idxs){
@@ -255,20 +386,18 @@ function markNav(){
     if (isCur) curLink = links[k];
   }
   // jsdom 等环境不实现 scrollIntoView，需保护
-  if (curLink && state.side && !nav.dataset.filter && typeof curLink.scrollIntoView === 'function'){
+  if (curLink && prefs.sidebar && !nav.dataset.filter && typeof curLink.scrollIntoView === 'function'){
     curLink.scrollIntoView({ block: 'center' });
   }
 }
 
 /** 切换目录正序/倒序。当前阅读章节保持不变，并把它滚到可见位置。 */
 function setOrder(order){
-  state.order = order === 'desc' ? 'desc' : 'asc';
-  save();
+  pushPrefs({ order: order === 'desc' ? 'desc' : 'asc' });
   if (nav.dataset.filter) { $('#q').value = ''; nav.dataset.filter = ''; }
   buildNav();
-  applyUI();          // 更新按钮文案
   markNav();          // 重建后重新标记当前章并滚动到它
-  toast(state.order === 'asc' ? '目录：正序' : '目录：倒序');
+  toast(prefs.order === 'asc' ? '目录：正序' : '目录：倒序');
 }
 
 /* ---------- 渲染 ---------- */
@@ -294,16 +423,17 @@ function render(){
   $('#barFill').style.width = pct.toFixed(2) + '%';
   $('#metaProg').textContent = pct.toFixed(1) + '%';
   markNav();
-  const saved = state.scrolls[state.i];
+  const saved = prog.scrolls[state.i];
   main.scrollTop = saved || 0;
   document.title = (ch.t ? ch.t + ' - ' : '') + BOOK.title;
 }
 
 function go(i){
   if (i < 0 || i >= BOOK.chapters.length) return;
-  state.scrolls[state.i] = main.scrollTop;
+  prog.scrolls[state.i] = main.scrollTop;
   state.i = i;
-  save();
+  prog.i = i;
+  pushProgress(true);      // 翻章立即写盘，不等滚动节流
   render();
   main.scrollTop = 0;
 }
@@ -323,37 +453,41 @@ function backToShelf(){
 }
 $('#btnBack').onclick = backToShelf;
 
-$('#btnMenu').onclick = () => { state.side = !state.side; applyUI(); save(); };
-$('#btnOrder').onclick = () => setOrder(state.order === 'asc' ? 'desc' : 'asc');
+$('#btnMenu').onclick = () => { pushPrefs({ sidebar: !prefs.sidebar }); };
+$('#btnOrder').onclick = () => setOrder(prefs.order === 'asc' ? 'desc' : 'asc');
 
 /* 行间距 */
 const lhPop = $('#lhPop');
-$('#btnLh').onclick = e => { e.stopPropagation(); lhPop.classList.toggle('show'); };
+$('#btnLh').onclick = e => { e.stopPropagation(); $('#themePop').classList.remove('show'); lhPop.classList.toggle('show'); };
 lhPop.onclick = e => {
   const b = e.target.closest('button[data-lh]');
   if (!b) return;
   e.stopPropagation();
-  state.lh = Number(b.dataset.lh);
-  applyUI(); save();
+  pushPrefs({ lineHeight: Number(b.dataset.lh) });
   const name = { '1.6':'紧凑','1.8':'较紧','1.95':'标准','2.2':'较松','2.6':'宽松' }[b.dataset.lh] || '';
   toast('行间距 ' + name);
   lhPop.classList.remove('show');
 };
+
+/* 主题面板 */
+const themePop = $('#themePop');
+$('#btnTheme').onclick = e => { e.stopPropagation(); lhPop.classList.remove('show'); themePop.classList.toggle('show'); };
+
 // 点空白处关闭弹层
 document.addEventListener('click', e => {
   if (lhPop.classList.contains('show') && !lhPop.contains(e.target) && e.target.id !== 'btnLh'){
     lhPop.classList.remove('show');
   }
+  if (themePop.classList.contains('show') && !themePop.contains(e.target) && e.target.id !== 'btnTheme'){
+    themePop.classList.remove('show');
+  }
 });
 
-$('#btnInc').onclick = () => { state.fs = Math.min(34, state.fs + 1); applyUI(); save(); toast('字号 ' + state.fs); };
-$('#btnDec').onclick = () => { state.fs = Math.max(13, state.fs - 1); applyUI(); save(); toast('字号 ' + state.fs); };
-$('#btnFont').onclick = () => { state.font = state.font === 'serif' ? 'sans' : 'serif'; applyUI(); save(); };
-$('#btnTheme').onclick = () => {
-  const order = ['light','sepia','dark'];
-  state.theme = order[(order.indexOf(state.theme) + 1) % 3];
-  applyUI(); save();
-  toast({light:'日间', sepia:'羊皮纸', dark:'夜间'}[state.theme]);
+$('#btnInc').onclick = () => { pushPrefs({ fontSize: Math.min(34, prefs.fontSize + 1) }); toast('字号 ' + prefs.fontSize); };
+$('#btnDec').onclick = () => { pushPrefs({ fontSize: Math.max(13, prefs.fontSize - 1) }); toast('字号 ' + prefs.fontSize); };
+$('#btnFont').onclick = () => {
+  pushPrefs({ fontFamily: prefs.fontFamily === 'serif' ? 'sans' : 'serif' });
+  toast(prefs.fontFamily === 'sans' ? '黑体' : '宋体');
 };
 
 $('#q').oninput = e => {
@@ -376,27 +510,60 @@ document.addEventListener('keydown', e => {
     case 'ArrowRight': case ' ': if (e.key===' ') e.preventDefault(); go(state.i + 1); break;
     case 'j': go(state.i + 1); break;
     case 'k': go(state.i - 1); break;
-    case 't': case 'T': state.side = !state.side; applyUI(); save(); break;
+    case 't': case 'T': pushPrefs({ sidebar: !prefs.sidebar }); break;
     case '/': e.preventDefault(); $('#q').focus(); break;
     case 'Escape':
-      // Esc 依次收起：行间距弹层 → 返回书架
+      // Esc 依次收起：弹层 → 返回书架
       if (lhPop.classList.contains('show')) lhPop.classList.remove('show');
+      else if (themePop.classList.contains('show')) themePop.classList.remove('show');
       else backToShelf();
       break;
   }
 });
 
 main.addEventListener('scroll', () => {
-  state.scrolls[state.i] = main.scrollTop;
-  clearTimeout(main._t);
-  main._t = setTimeout(save, 400);
+  prog.scrolls[state.i] = main.scrollTop;
+  pushProgress();
+});
+
+/* 关窗口前把最后的进度和最末尾的滚动位置落盘 */
+window.addEventListener('pagehide', () => {
+  prog.scrolls[state.i] = main.scrollTop;
+  pushProgress(true);
 });
 
 /* ---------- 启动 ---------- */
-applyUI();
-buildNav();
-render();
-toast('← → 翻章　T 目录　Esc 返回书架');
+(async () => {
+  // 先用本地兜底值把界面画出来，避免白屏等网络
+  const local = readLocalFallback();
+  prefs = normPrefs(local);
+  if (Number.isFinite(local.i)) state.i = local.i;
+  if (local.scrolls && typeof local.scrolls === 'object') prog.scrolls = local.scrolls;
+
+  buildThemeGrid();
+  applyUI();
+  buildNav();
+  render();
+
+  // 再拉磁盘上的真身：端口变了、换台机器、清过浏览器数据都不影响
+  const [remotePrefs, remoteProg] = await Promise.all([loadPrefsRemote(), loadProgressRemote()]);
+  if (remotePrefs && typeof remotePrefs === 'object') {
+    prefs = normPrefs(remotePrefs);
+    applyUI();
+    buildNav();          // 目录顺序可能变了
+    markNav();
+  }
+  if (remoteProg) {
+    if (Number.isFinite(remoteProg.i) && remoteProg.i < BOOK.chapters.length) {
+      state.i = remoteProg.i;
+      prog.i = remoteProg.i;
+      prog.scrolls = { ...prog.scrolls, [remoteProg.i]: remoteProg.scroll || 0 };
+      render();
+    }
+  }
+
+  toast('← → 翻章　T 目录　Esc 返回书架');
+})();
 </script>
 </body>
 </html>

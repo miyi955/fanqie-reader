@@ -92,6 +92,76 @@ async function get(path, asText = false) {
   });
   ok(sseOK, 'SSE 端点推送 hello 事件');
 
+  /* ---------- 全局偏好 ---------- */
+  // 字号/字体/行距/主题存磁盘，不存浏览器。这是「换端口后设置被重置」的修法。
+  const pf0 = await get('/api/prefs');
+  ok(pf0.status === 200, 'GET /api/prefs 返回 200', pf0.status);
+  ok(typeof pf0.body.theme === 'string', '偏好含 theme');
+  ok(typeof pf0.body.fontSize === 'number', '偏好含 fontSize');
+  ok(typeof pf0.body.lineHeight === 'number', '偏好含 lineHeight');
+  ok(pf0.body.fontFamily === 'serif' || pf0.body.fontFamily === 'sans', 'fontFamily 取值合法');
+
+  const wrote = await fetch(BASE + '/api/prefs', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ theme: 'green', fontSize: 22, lineHeight: 2.2, fontFamily: 'sans' }),
+  });
+  ok(wrote.status === 200, 'POST /api/prefs 返回 200', wrote.status);
+
+  const pf1 = await get('/api/prefs');
+  ok(pf1.body.theme === 'green', '主题已落盘', pf1.body.theme);
+  ok(pf1.body.fontSize === 22, '字号已落盘', pf1.body.fontSize);
+  ok(pf1.body.lineHeight === 2.2, '行距已落盘', pf1.body.lineHeight);
+  ok(pf1.body.fontFamily === 'sans', '字体已落盘', pf1.body.fontFamily);
+
+  // 越界值必须被夹住，不能把界面搞崩
+  await fetch(BASE + '/api/prefs', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ fontSize: 999, lineHeight: 99 }),
+  });
+  const pf2 = await get('/api/prefs');
+  ok(pf2.body.fontSize <= 34 && pf2.body.fontSize >= 13, '字号越界被夹到合法区间', pf2.body.fontSize);
+  ok(pf2.body.lineHeight <= 3 && pf2.body.lineHeight >= 1.2, '行距越界被夹到合法区间', pf2.body.lineHeight);
+
+  // 不存在的主题要拒绝，否则整页无色
+  const badTheme = await fetch(BASE + '/api/prefs', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ theme: 'no-such-theme' }),
+  });
+  ok(badTheme.status === 400, '未知主题返回 400', badTheme.status);
+
+  // 还原成默认，别影响后续真实使用
+  await fetch(BASE + '/api/prefs', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ theme: 'light', fontSize: 19, lineHeight: 1.95, fontFamily: 'serif' }),
+  });
+
+  /* ---------- 阅读进度 ---------- */
+  const prW = await fetch(BASE + '/api/progress', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ bookId: b0.bookId, i: 7, scroll: 420 }),
+  });
+  ok(prW.status === 200, 'POST /api/progress 返回 200', prW.status);
+
+  const pr1 = await get('/api/progress?id=' + b0.bookId);
+  ok(pr1.body.i === 7, '进度章节已落盘', pr1.body.i);
+  ok(pr1.body.scroll === 420, '进度滚动位置已落盘', pr1.body.scroll);
+
+  const prAll = await get('/api/progress');
+  ok(prAll.body[b0.bookId] && prAll.body[b0.bookId].i === 7, '全量进度可查');
+
+  const prBad = await fetch(BASE + '/api/progress', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ bookId: 'abc', i: 1 }),
+  });
+  ok(prBad.status === 400, '非法书籍 id 返回 400', prBad.status);
+
+  /* ---------- 书架页主题注入 ---------- */
+  const appHtml = await get('/', true);
+  ok(appHtml.body.includes('data-theme="black"'), '书架页含全部主题配色');
+  ok(appHtml.body.includes('const THEMES'), '书架页含主题清单');
+  ok(!appHtml.body.includes('__THEME_CSS__'), '书架页占位符已替换');
+  ok(!appHtml.body.includes('__THEME_META__'), '书架页主题清单占位符已替换');
+
   console.log(`\n通过 ${pass}  失败 ${fail}`);
   console.log(fail === 0 ? 'ALL_PASS' : 'HAS_FAIL');
   process.exit(fail === 0 ? 0 : 1);

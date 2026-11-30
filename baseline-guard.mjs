@@ -125,12 +125,18 @@ check('返回逻辑兼容直接访问（无 referrer 兜底跳首页）',
 check('Esc 键返回书架', /case 'Escape'/.test(reader) && /backToShelf\(\)/.test(reader));
 check('阅读器行间距可调', /id="btnLh"/.test(reader) && /id="lhPop"/.test(reader) && /--lh/.test(reader));
 check('行间距多档可选', /data-lh=/.test(reader));
-check('行间距持久化', /state\.lh/.test(reader) && /JSON\.stringify\(state\)/.test(reader));
+// v2.1.4：偏好从「每本书各存一份 localStorage」改为「全局一份，落盘」
+check('行间距持久化（全局偏好）',
+  /prefs\.lineHeight/.test(reader) && /pushPrefs\(/.test(reader),
+  '存 localStorage 会随端口变化丢失');
+check('字号持久化（全局偏好）', /prefs\.fontSize/.test(reader));
+check('字体持久化（全局偏好）', /prefs\.fontFamily/.test(reader));
+check('字号有常显回显', /id="fsBadge"/.test(reader));
 check('目录可倒序', /id="btnOrder"/.test(reader) && /function setOrder/.test(reader));
 check('倒序按 dataset.i 匹配而非 DOM 顺序',
   /Number\(links\[k\]\.dataset\.i\)/.test(reader),
   '按 DOM 下标匹配会让倒序下高亮和点击错位');
-check('目录顺序持久化', /state\.order/.test(reader));
+check('目录顺序持久化（全局偏好）', /prefs\.order/.test(reader));
 check('阅读器模板改动可批量重建', /export async function rebuildReaders/.test(core) && /case 'rebuild'/.test(cli));
 
 /* ---------- 12. 技术约束 ---------- */
@@ -189,6 +195,55 @@ const setup = read('SETUP.md');
 check('SETUP.md 明令禁止手动删数据目录',
   /不要手动删/.test(setup) && /seed-fixture\.mjs --clean/.test(setup),
   '执行者不知道这条，就会复现那次事故');
+
+/* ---------- 15. 全局偏好 / 主题 / 阅读进度（v2.1.4） ---------- */
+// 教训：偏好存在 localStorage 里，而服务端口是随机的，等于每次启动 origin 都变、
+// 设置与进度全部"被重置"。这三项必须落在磁盘上才算真持久。
+const themeMod = read('theme.mjs');
+const serverSrc = read('server.mjs');
+
+check('主题配色只有一个来源（theme.mjs）',
+  /export const THEMES/.test(themeMod) && /export function themesCss/.test(themeMod),
+  '两套模板各写一份配色，必然出现"书架换了、阅读器没换"');
+check('两个模板都用注入占位符而非硬编码配色',
+  /__THEME_CSS__/.test(read('template/app.html')) && /__THEME_CSS__/.test(read('template/reader.html')));
+check('主题数量不少于 5 套', /id:\s*'[a-z]+'/g.test(themeMod) &&
+  (themeMod.match(/id:\s*'[a-z]+',\s*name:/g) || []).length >= 5,
+  '只有两三套主题谈不上"增加主题"');
+check('阅读器有主题面板（色块可选）',
+  /id="themeGrid"/.test(reader) && /class="theme-item"/.test(reader) || /theme-item/.test(reader));
+check('书架有主题面板', /id="themeMenu"/.test(read('template/app.html')));
+
+check('偏好落盘而非只存 localStorage',
+  /PREFS_PATH/.test(core) && /loadPrefs|savePrefs/.test(core),
+  'localStorage 随 origin 变化，端口一换就空');
+check('偏好写盘用临时文件 + 改名（防写坏）',
+  /PREFS_PATH \+ '\.tmp'/.test(core) && /rename\(tmp, PREFS_PATH\)/.test(core));
+check('偏好有范围校验', /sanitizePrefs/.test(core));
+
+check('阅读进度单独落盘',
+  /PROGRESS_PATH/.test(core) && /saveProgress/.test(core),
+  '塞进书籍缓存的话，缓存一重建进度就没了');
+check('进度写盘同样用临时文件 + 改名',
+  /PROGRESS_PATH \+ '\.tmp'/.test(core) && /rename\(tmp, PROGRESS_PATH\)/.test(core));
+check('进度按书 id 分开存', /all\[bookId\] = \{/.test(core));
+check('阅读器启动时从磁盘拉进度', /loadProgressRemote/.test(reader));
+check('翻章立即写进度（不等滚动节流）', /pushProgress\(true\)/.test(reader));
+check('关窗口前落盘最后进度', /pagehide/.test(reader));
+
+check('服务端口固定（不再随机）',
+  /DEFAULT_PORT\s*=\s*\d{5}/.test(serverSrc) && /PORT_CANDIDATES/.test(serverSrc),
+  '端口随机 = origin 随机 = 浏览器存储全部失效');
+check('端口被占时依次退让而非直接崩',
+  /EADDRINUSE[\s\S]{0,200}attempt\(/.test(serverSrc),
+  '固定端口的副作用是可能撞端口，必须能换');
+check('服务端提供偏好读写接口',
+  /'\/api\/prefs'/.test(serverSrc) && /loadPrefs\(\)/.test(serverSrc) && /savePrefs\(/.test(serverSrc));
+check('服务端拒绝未知主题', /isValidTheme\(body\.theme\)/.test(serverSrc));
+check('服务端提供进度读写接口',
+  /'\/api\/progress'/.test(serverSrc) && /saveProgress\(/.test(serverSrc));
+check('书架页主题在请求时注入',
+  /serveApp/.test(serverSrc) && /injectTheme/.test(serverSrc));
 
 /* ---------- 输出 ---------- */
 console.log('\n=== 功能完整性守卫 ===\n');

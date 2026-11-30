@@ -28,11 +28,22 @@ import {
   scanBooks, downloadBook, updateAll, updateOne,
   setAutoUpdate, removeBook, exportTxt, searchBooks, createPool,
   loadStore, fromInput, readerPath, fmtWords,
+  loadPrefs, savePrefs, loadProgress, saveProgress, injectTheme,
 } from './core.mjs';
+import { isValidTheme } from './theme.mjs';
 
 const argv = process.argv.slice(2);
 const opt = (n, d) => { const i = argv.indexOf('--' + n); return i > -1 && argv[i + 1] !== undefined ? argv[i + 1] : d; };
-const PORT = Number(opt('port', 0)) || 0;
+
+/* 固定端口。
+ * 以前是 0（随机），每次启动 origin 都变，浏览器 localStorage 随之清空 ——
+ * 阅读记录、字号、主题全部"被重置"。这就是「追更后痕迹没了」的根因之一。
+ * 现在固定 47887：端口稳定 → origin 稳定 → 浏览器侧也稳定。
+ * 端口被占用时依次退让，并把最终端口写进 instance.json，前端从 /api/ping 拿。
+ */
+const DEFAULT_PORT = 47887;
+const PORT_CANDIDATES = [DEFAULT_PORT, 47888, 47889, 47890, 47891];
+const PORT = Number(opt('port', 0)) || 0;   // 0 = 自动挑
 const OPEN = !argv.includes('--no-open');
 const SINGLE = !argv.includes('--multi');
 const DETACHED = argv.includes('--detached');
@@ -220,6 +231,26 @@ async function serveFile(res, path, mime) {
   }
 }
 
+/**
+ * 书架页不是预生成的，是每次请求时读模板 + 注入主题。
+ * 好处：改主题只改 theme.mjs，刷一下页面就生效，不用重新构建。
+ */
+let appHtmlCache = null;
+async function serveApp(res) {
+  try {
+    if (!appHtmlCache) {
+      const raw = await readFile(join(HERE, 'template', 'app.html'), 'utf8');
+      appHtmlCache = injectTheme(raw);
+    }
+    const buf = Buffer.from(appHtmlCache, 'utf8');
+    res.writeHead(200, { 'Content-Type': MIME['.html'], 'Content-Length': buf.length, 'Cache-Control': 'no-store' });
+    res.end(buf);
+  } catch (e) {
+    res.writeHead(500, { 'Content-Type': 'text/plain; charset=utf-8' });
+    res.end('书架页生成失败：' + e.message);
+  }
+}
+
 /* ================= 路由 ================= */
 const server = createServer(async (req, res) => {
   const url = new URL(req.url, 'http://127.0.0.1');
@@ -228,7 +259,7 @@ const server = createServer(async (req, res) => {
 
   // ---- 静态 ----
   if (method === 'GET' && (p === '/' || p === '/index.html')) {
-    return serveFile(res, join(HERE, 'template', 'app.html'), MIME['.html']);
+    return serveApp(res);
   }
 
   if (method === 'GET' && p.startsWith('/reader/')) {
@@ -353,6 +384,42 @@ const server = createServer(async (req, res) => {
         return json(res, 200, { ok: true, app: APP_ID, pid: process.pid, job: jobState() });
       }
 
+      /* ---------- 全局偏好（字号/字体/行距/主题） ---------- */
+      // 存在 .cache/prefs.json，不依赖浏览器存储：换端口、清浏览器数据都不丢。
+      if (method === 'GET' && p === '/api/prefs') {
+        return json(res, 200, loadPrefs());
+      }
+
+      if (method === 'POST' && p === '/api/prefs') {
+        const body = await readBody(req);
+        // 主题只认白名单，防止手改请求塞进不存在的主题导致整页无色
+        if (body.theme !== undefined && !isValidTheme(body.theme)) {
+          return json(res, 400, { error: '未知主题：' + body.theme });
+        }
+        const next = await savePrefs(body);
+        broadcast('prefs', next);
+        return json(res, 200, next);
+      }
+
+      /* ---------- 阅读进度 ---------- */
+      // 单独存 .cache/progress.json。追更只往尾部追加章节，
+      // 前面的下标不变，所以「读到第 N 章」不会被追更冲掉。
+      if (method === 'GET' && p === '/api/progress') {
+        const id = url.searchParams.get('id');
+        if (!id) return json(res, 200, loadProgress());
+        const one = loadProgress(fromInput(id));
+        return json(res, 200, one || { i: 0, scroll: 0 });
+      }
+
+      if (method === 'POST' && p === '/api/progress') {
+        const body = await readBody(req);
+        const id = fromInput(body.bookId || '');
+        if (!/^\d{10,}$/.test(id)) return json(res, 400, { error: '书籍 id 无效' });
+        if (!Number.isFinite(Number(body.i))) return json(res, 400, { error: '缺少章节下标' });
+        await saveProgress(id, { i: body.i, scroll: body.scroll });
+        return json(res, 200, { ok: true });
+      }
+
       if (method === 'GET' && p === '/api/open-dir') {
         const dir = url.searchParams.get('dir') === 'books' ? BOOKS : HERE;
         spawn('explorer.exe', [dir], { detached: true, stdio: 'ignore' }).unref();
@@ -394,6 +461,34 @@ function startIdleTimer() {
 }
 
 /* ================= 启动 ================= */
+/** 依次试候选端口，第一个能用就绑上去。全被占则退回随机端口。 */
+function listenOnCandidates() {
+  const list = PORT ? [PORT] : PORT_CANDIDATES;
+  return new Promise((resolve, reject) => {
+    let idx = 0;
+    const attempt = port => {
+      const onError = e => {
+        server.removeListener('listening', onListening);
+        if (e.code === 'EADDRINUSE') {
+          if (idx < list.length) return attempt(list[idx++]);
+          if (!triedRandom) { triedRandom = true; return attempt(0); }
+        }
+        reject(e);
+      };
+      const onListening = () => {
+        server.removeListener('error', onError);
+        const actual = server.address().port;
+        resolve({ port: actual, fixed: actual !== 0 && list.includes(actual) });
+      };
+      server.once('error', onError);
+      server.once('listening', onListening);
+      server.listen(port, '127.0.0.1');
+    };
+    let triedRandom = false;
+    attempt(list[idx++]);
+  });
+}
+
 function openWindow(url) {
   // Edge / Chrome 的 --app 模式：无地址栏、无标签页，看起来就是个桌面应用
   const exe = findBrowser();
@@ -433,32 +528,30 @@ function findBrowser() {
 (async () => {
   if (await reuseIfRunning()) return;
 
-  server.listen(PORT, '127.0.0.1', async () => {
-    const port = server.address().port;
-    const url = `http://127.0.0.1:${port}/`;
-    await writeInstance(port);
+  const { port, fixed } = await listenOnCandidates();
+  const url = `http://127.0.0.1:${port}/`;
+  await writeInstance(port);
 
-    console.log('');
-    console.log('  番茄小说 · 桌面版');
-    console.log(`  ${url}`);
-    console.log('');
+  console.log('');
+  console.log('  番茄小说 · 桌面版');
+  console.log(`  ${url}`);
+  if (!fixed) console.log('  （候选端口都被占用，已改用随机端口；阅读进度仍存磁盘，不受影响）');
+  console.log('');
 
-    const appWindow = OPEN ? openWindow(url) : 'skipped';
-    await logLaunch(`listening ${url} appWindow=${appWindow} open=${OPEN}`);
-    lastSeen = Date.now();
-    startIdleTimer();
-  });
-})();
-
-server.on('error', async e => {
-  if (e.code === 'EADDRINUSE') {
-    console.error('  端口被占用，换一个：--port 46000');
-    await logLaunch('EADDRINUSE ' + PORT);
-  } else {
-    console.error('  服务异常：' + e.message);
-    await logLaunch('server error: ' + e.message);
-  }
+  const appWindow = OPEN ? openWindow(url) : 'skipped';
+  await logLaunch(`listening ${url} appWindow=${appWindow} open=${OPEN} fixedPort=${fixed}`);
+  lastSeen = Date.now();
+  startIdleTimer();
+})().catch(async e => {
+  console.error('  启动失败：' + e.message);
+  await logLaunch('startup failed: ' + (e && e.stack ? e.stack : e));
   process.exit(1);
+});
+
+/* 启动后的运行时错误才需要在这里兜。
+ * 端口占用由 listenOnCandidates 内部逐个换端口处理，不能在这里一刀切退出。 */
+server.on('error', async e => {
+  await logLaunch('server error: ' + e.message);
 });
 
 // 兜底：任何未捕获异常都记下来。双击启动看不到控制台，日志是唯一线索。

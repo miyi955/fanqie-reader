@@ -11,6 +11,8 @@ import { createRequire } from 'node:module';
 import { dirname, join, basename } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
+import { themesCss, themeMeta } from './theme.mjs';
+
 export const HERE = dirname(fileURLToPath(import.meta.url));
 export const CACHE = join(HERE, '.cache');
 export const BOOKS = join(HERE, 'books');
@@ -195,6 +197,115 @@ export async function ensureCover(bookId, book, { force = false, debug = false }
 /* ================= 缓存读写 ================= */
 export const bookCachePath = id => join(CACHE, id + '.json');
 export const readerPath = id => join(BOOKS, id + '.html');
+
+/* ---------- 全局偏好 ----------
+ * 字号 / 字体 / 行距 / 主题，书架和阅读器共用一份。
+ * 以前存在浏览器 localStorage 里，按书各存一份、且随端口变化而丢，
+ * 现在落到磁盘，换端口、清浏览器数据都不影响。
+ */
+export const PREFS_PATH = join(CACHE, 'prefs.json');
+
+const DEFAULT_PREFS = {
+  theme: 'light',
+  fontSize: 19,        // px
+  lineHeight: 1.95,
+  fontFamily: 'serif', // serif | sans
+  sidebar: true,       // 阅读器目录栏
+  order: 'asc',        // 目录顺序
+};
+
+export function loadPrefs() {
+  try {
+    const raw = JSON.parse(readFileSync(PREFS_PATH, 'utf8'));
+    return { ...DEFAULT_PREFS, ...sanitizePrefs(raw) };
+  } catch {
+    return { ...DEFAULT_PREFS };
+  }
+}
+
+/** 只接受合法范围内的值，防止手改坏文件后整个界面错乱 */
+function sanitizePrefs(p = {}) {
+  const out = {};
+  if (typeof p.theme === 'string' && /^[a-z]{3,12}$/.test(p.theme)) out.theme = p.theme;
+  if (Number.isFinite(p.fontSize)) out.fontSize = Math.min(34, Math.max(13, Math.round(p.fontSize)));
+  if (Number.isFinite(p.lineHeight)) out.lineHeight = Math.min(3, Math.max(1.2, Number(p.lineHeight)));
+  if (p.fontFamily === 'serif' || p.fontFamily === 'sans') out.fontFamily = p.fontFamily;
+  if (typeof p.sidebar === 'boolean') out.sidebar = p.sidebar;
+  if (p.order === 'asc' || p.order === 'desc') out.order = p.order;
+  return out;
+}
+
+let prefsChain = Promise.resolve();
+
+/** 合并式写入。连续点击（连按放大字号）不会互相覆盖。 */
+export function savePrefs(patch = {}) {
+  const clean = sanitizePrefs(patch);
+  prefsChain = prefsChain.then(async () => {
+    const cur = loadPrefs();
+    const next = { ...cur, ...clean };
+    try {
+      await mkdir(CACHE, { recursive: true });
+      // 先写临时文件再改名：写到一半断电不会留下半截 JSON
+      const tmp = PREFS_PATH + '.tmp';
+      await writeFile(tmp, JSON.stringify(next, null, 2), 'utf8');
+      await rename(tmp, PREFS_PATH);
+    } catch {}
+    return next;
+  }).catch(() => loadPrefs());
+  return prefsChain;
+}
+
+/* ---------- 阅读进度 ----------
+ * 每本书记：读到第几章（下标）、章内滚动位置。
+ * 追更只会在尾部追加章节，前面的下标不会变，所以进度天然有效。
+ * 单独存一个文件，不塞进书籍缓存 —— 缓存被重建时进度不该跟着丢。
+ */
+export const PROGRESS_PATH = join(CACHE, 'progress.json');
+
+export function loadProgress(bookId = null) {
+  let all = {};
+  try { all = JSON.parse(readFileSync(PROGRESS_PATH, 'utf8')) || {}; } catch { all = {}; }
+  if (bookId) {
+    const p = all[bookId];
+    return p && Number.isFinite(p.i) ? p : null;
+  }
+  return all;
+}
+
+let progChain = Promise.resolve();
+
+export function saveProgress(bookId, { i, scroll }) {
+  if (!/^\d{10,}$/.test(String(bookId))) return progChain;
+  const idx = Number(i);
+  if (!Number.isFinite(idx) || idx < 0) return progChain;
+
+  progChain = progChain.then(async () => {
+    const all = loadProgress();
+    all[bookId] = {
+      i: Math.round(idx),
+      scroll: Math.max(0, Number(scroll) || 0),
+      updatedAt: Date.now(),
+    };
+    try {
+      await mkdir(CACHE, { recursive: true });
+      const tmp = PROGRESS_PATH + '.tmp';
+      await writeFile(tmp, JSON.stringify(all), 'utf8');
+      await rename(tmp, PROGRESS_PATH);
+    } catch {}
+  }).catch(() => {});
+  return progChain;
+}
+
+export async function clearProgress(bookId) {
+  const all = loadProgress();
+  if (!all[bookId]) return;
+  delete all[bookId];
+  try {
+    const tmp = PROGRESS_PATH + '.tmp';
+    await writeFile(tmp, JSON.stringify(all), 'utf8');
+    await rename(tmp, PROGRESS_PATH);
+  } catch {}
+}
 
 export function loadStore(id) {
   try { return JSON.parse(readFileSync(bookCachePath(id), 'utf8')); } catch { return null; }
@@ -520,11 +631,22 @@ export async function buildReaderFile(store) {
 
   html = html.replace('/*__BOOK_DATA__*/null', payload);
   html = html.replace(/__TITLE__/g, esc(store.title)).replace(/__AUTHOR__/g, esc(store.author || ''));
+  html = injectTheme(html);
 
   await mkdir(BOOKS, { recursive: true });
   const file = readerPath(store.bookId);   // 用 bookId 命名：改名不断链，也避开非法字符
   await writeFile(file, html, 'utf8');
   return file;
+}
+
+/**
+ * 把主题配色和主题清单烤进页面。
+ * 书架页和阅读器共用同一份配色，避免「书架换了主题、阅读器还是白的」。
+ */
+export function injectTheme(html) {
+  return html
+    .replace('/*__THEME_CSS__*/', themesCss())
+    .replace('/*__THEME_META__*/', themeMeta());
 }
 
 /* ================= 重建阅读器 =================
