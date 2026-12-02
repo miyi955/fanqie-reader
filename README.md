@@ -2,7 +2,7 @@
 
 在电脑上完整阅读番茄小说（含锁章/VIP 章）。桌面应用形态，多本书统一管理，可按书控制是否抓取最新章节。
 
-> **维护规则**：当前版本（`v2.1.5`）为功能基线。后续迭代必须保证已有功能完整，改完跑 `npm test` 必须全绿。
+> **维护规则**：当前版本（`v2.1.6`）为功能基线。后续迭代必须保证已有功能完整，改完跑 `npm test` 必须全绿。
 > 基线清单见 [BASELINE.md](BASELINE.md)，逐条列出全部现有能力，是验收标准也是防止误删功能的检查依据。
 >
 > **给别人装**：让对方跑 `node install.mjs`，一条命令完成装依赖 + 自检 + 建图标。细节见 [SETUP.md](SETUP.md)（给 AI 执行的指令），怎么跟对方沟通见 [SHARE.md](SHARE.md)。
@@ -155,6 +155,8 @@ node install.mjs
 - 其余只下新增章节 + 之前失败的章节，已有的全部跳过
 - 完成后自动刷新书架
 
+**追更跑完却 0 章更新**：看 `logs/update.log`。如果失败原因里写着 `ERROR (code=110)`，那是设备配额耗尽被静默拒绝，不是接口挂了——先删掉 `.cache/pool.json` 让设备池重建（下次追更会重新注册设备）。v2.1.6 之前版本有这个毛病：识别不出这个码，坏设备永不退役，池子耗尽后就再也补不上章节。
+
 ### 每天自动追更（可选）
 
 `Win + R` → `taskschd.msc` → 创建基本任务 → 每天 → 启动程序填：
@@ -180,7 +182,7 @@ D:\WorkBuddy\Lan-日常\outputs\fanqie-reader\追更.bat
 
 ## 已知限制
 
-- **单设备有配额**：实测一个虚拟设备累计约 100–180 次请求后，服务端返回 HTTP 200 + 空 body（静默拒绝，不是 4xx，极易误判成网络故障）。遇到就自动退役换新设备。实测 1928 章用 143 台设备、约 1 分 40 秒
+- **单设备有配额**：实测一个虚拟设备累计约 70–180 次请求后，服务端开始静默拒绝——HTTP 200，但 body 是空的或 `{"code":110,"data":{}}`，不是 4xx，极易误判成网络故障。遇到就自动退役换新设备。注意目录接口此时仍正常返回，只有正文接口被拒，所以不能拿「目录能不能取」当设备可用的判据。实测 1928 章用 143 台设备、约 1 分 40 秒
 - **App 接口会变**：番茄客户端更新后签名可能失效，需等 openfanqie 跟进
 - **封面是 HEIC + 签名 URL**：只能原样 GET，改扩展名返回 403。本地用 libheif(WASM) 解码后转 JPEG，纯 JS，无需装系统组件
 - **Node 18+**（实测 22.22 / 22.23 均可）
@@ -216,6 +218,7 @@ fanqie-reader/
 |---|---|
 | `npm test` / `node run-all.mjs` | 一键跑下面全部套件（自己造数据、起服务、跑完收掉） |
 | `node server-smoke.mjs <baseUrl>` | 服务端 47 条断言：路由、封面、阅读器、开关落盘、偏好与进度、SSE |
+| `node device-pool-test.mjs` | 设备配额识别与退役 14 条：`code=110` 空响应必须判为耗尽、`acquire` 不得全挤一台 |
 | `node shelf-smoke.mjs` | 单文件书架页 22 条 jsdom 断言 |
 | `node reader-test.mjs` | 阅读器 67 条：返回书架 / 行间距 / 目录倒序 / 全局偏好 / 主题 / 进度 |
 | `node shot-theme.mjs` | 7 套主题真实渲染 + 跨页跟随（需 playwright-core） |
@@ -223,7 +226,7 @@ fanqie-reader/
 | `node trash-test.mjs` | 移出书架进回收目录，9 条 |
 | `node single-instance-test.mjs` | 重复启动复用实例 |
 | `node coldstart-test.mjs` | 冷启动 11 条：陈旧记录不误连、旧格式记录被忽略、第二实例自动退出、自脱离真的起来 |
-| `node baseline-guard.mjs` | 功能完整性 148 条：路由、命令、导出、关键语义、数据字段、UI 元素、自检隔离 |
+| `node baseline-guard.mjs` | 功能完整性 153 条：路由、命令、导出、关键语义、数据字段、UI 元素、自检隔离、设备配额 |
 | `node seed-fixture.mjs` | 造离线测试数据（无书时 `run-all` 会自动调它） |
 
 `node_modules` 里的 `jsdom` 是测试依赖，`playwright-core` 只有截图脚本用。`run-all.mjs` 在 `.cache` 为空时会自动调用 `seed-fixture.mjs` 造 3 本假书（id 固定 `900000000000000000x`），所以新克隆的仓库直接 `npm test` 就能跑。真书进来后不会被覆盖。清掉假数据：`node seed-fixture.mjs --clean`。

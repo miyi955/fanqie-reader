@@ -83,8 +83,19 @@ export class DevicePool {
     } catch {}
   }
 
+  /**
+   * 取一台可用设备。
+   *
+   * 选「用得最少」的那台，而不是第一台可用的 —— 原来用 find 取首台，
+   * 3 个 worker 会全挤在同一台上，那台一撞配额，整批章节一起失败。
+   * 分散开后，单台报废只影响它自己那一路。
+   */
   async acquire() {
-    const ok = this.#state.devices.find(d => !d.dead && d.used < this.limit);
+    let ok = null;
+    for (const d of this.#state.devices) {
+      if (d.dead || d.used >= this.limit) continue;
+      if (!ok || d.used < ok.used) ok = d;
+    }
     if (ok) { ok.client ||= this.#makeClient(ok.file); return { slot: ok }; }
     if (!this.#creating) {
       this.#creating = (async () => {
@@ -116,11 +127,37 @@ export async function createPool(limit = 70) {
   return p;
 }
 
-/** 单设备配额耗尽的特征：HTTP 200 但 body 为空（静默拒绝，不是 4xx） */
+/**
+ * 单设备配额耗尽的特征。服务端是「静默拒绝」，不会给 4xx，只给 200 + 业务错误码。
+ *
+ * 实测到的两种形态：
+ *  - code=-1 且 body 为空          （早期观测到的形态）
+ *  - code=110 且 data 为空对象      （2026-12 起大量出现，正是漏判这个导致追更全废）
+ *
+ * 判据放宽到「HTTP 200 但拿不到任何有用数据」，而不是死盯某一个码——
+ * 服务端换个错误码就让整池设备退役不掉，这个代价太大。
+ * 注意：目录接口在配额耗尽时仍正常返回，所以这里只看单章正文类的空响应。
+ */
 export function isDeviceBlocked(e) {
-  if (!e || e.status !== 200) return false;
+  if (!e) return false;
+  if (e.status !== 200) return false;
+
   const body = e.body == null ? '' : String(e.body);
-  return e.code === -1 && body.length === 0;
+  if (e.code === -1 && body.length === 0) return true;
+  if (e.code === 110) return true;
+
+  // 兜底：200 + body 里 data 为空
+  if (body) {
+    try {
+      const j = JSON.parse(body);
+      if (j && j.code && j.code !== 0) {
+        const d = j.data;
+        const empty = d == null || (typeof d === 'object' && Object.keys(d).length === 0);
+        if (empty) return true;
+      }
+    } catch { /* 非 JSON，不算配额问题 */ }
+  }
+  return false;
 }
 
 /** 带设备轮换的目录请求 */
@@ -499,6 +536,7 @@ export async function downloadBook(bookId, opts = {}) {
       const ch = todo[cursor++];
       const target = byId.get(ch.itemId);
       let tries = 0;
+      let quotaTries = 0;
       while (true) {
         if (aborted()) return;
         const { slot } = await pool.acquire();
@@ -511,8 +549,11 @@ export async function downloadBook(bookId, opts = {}) {
           break;
         } catch (e) {
           if (isDeviceBlocked(e)) {
+            // 配额耗尽：这台设备退役，换下一台重试。
+            // 单独计数，别和普通网络错误共用 tries —— 原来共用，
+            // 一台坏设备试 3 次就把章节判成失败，后面的章节全部陪葬。
             pool.retire(slot);
-            if (++tries > 10) { failed.push({ t: ch.t, m: '连续换设备仍被拒' }); break; }
+            if (++quotaTries > 12) { failed.push({ t: ch.t, m: '连续换设备仍被拒' }); break; }
             continue;
           }
           if (++tries > 3) { failed.push({ t: ch.t, m: String(e.message).slice(0, 70) }); break; }

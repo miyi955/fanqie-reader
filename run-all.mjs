@@ -75,6 +75,7 @@ if (!gen.out.includes('书架已生成')) {
 
 const suite = [
   ['server-smoke.mjs', [BASE], '服务端接口', 'ALL_PASS'],
+  ['device-pool-test.mjs', [], '设备配额与退役', 'DEVICE_POOL_OK'],
   ['logic-test.mjs', [], '追更规则', 'ALL_PASS'],
   ['trash-test.mjs', [], '删除保护', 'ALL_PASS'],
   ['shelf-smoke.mjs', [], '书架页', 'ALL_PASS'],

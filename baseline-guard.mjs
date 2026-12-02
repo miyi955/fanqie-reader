@@ -274,6 +274,27 @@ check('截图脚本不覆盖真实进度',
   /FANQIE_PROGRESS/.test(read('shot-theme.mjs')) && /FANQIE_PROGRESS/.test(read('shot-reader.mjs')),
   '截图会翻章，进度直接落到用户真实阅读位置上');
 
+/* ---------- 17. 设备配额耗尽必须能自愈（v2.1.6） ---------- */
+// 教训：服务端配额耗尽返回 HTTP 200 + code=110 + 空 data，
+// 而 isDeviceBlocked 只认 code===-1，判定为 false → 设备不退役 →
+// 池子 83 台死 82 台后卡在最后一台 → 追更每本都"缺 2 章"却一章补不上。
+// 这类静默退化最难发现：所有测试都绿，就是书不再更新。
+check('配额耗尽判定覆盖 code=110',
+  /e\.code === 110/.test(coreSrc),
+  '只认 code===-1 的话，服务端换个码整个设备池就退役不掉，追更静默失效');
+check('配额判定不只看单一码（有 data 为空的兜底）',
+  /JSON\.parse\(body\)/.test(coreSrc) && /Object\.keys\(d\)\.length === 0/.test(coreSrc),
+  '死盯一个码，服务端换码就又失效一次');
+check('acquire 优先选用得最少的设备（避免全挤一台）',
+  /d\.used < ok\.used/.test(coreSrc),
+  '用 find 取首台，并发 worker 会全挤在同一台，那台报废整批失败');
+check('配额重试计数独立于普通错误计数',
+  /quotaTries/.test(coreSrc),
+  '共用 tries 会让一台坏设备试 3 次就把章节判死');
+check('设备池有专门的回归套件',
+  existsSync(join(HERE, 'device-pool-test.mjs')) && /device-pool-test/.test(runner),
+  '没有测试守着，这个 bug 会再次静默复发');
+
 /* ---------- 输出 ---------- */
 console.log('\n=== 功能完整性守卫 ===\n');
 for (const [st, name, hint] of results) {
