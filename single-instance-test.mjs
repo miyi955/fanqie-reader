@@ -8,6 +8,9 @@ import { HERE, cleanEnv } from './test-env.mjs';
 // 否则自检会把正在使用的窗口关联记录删掉/改掉，下次双击可能接到错误端口。
 const env = cleanEnv();
 env.FANQIE_INSTANCE = '.cache/instance-selftest.json';
+env.FANQIE_IDENTITY = '.cache/identity-test.json';
+env.FANQIE_ICON = '.cache/app-test.ico';
+env.FANQIE_ICON_PNG = '.cache/app-test.png';
 const INST = join(HERE, '.cache', 'instance-selftest.json');
 
 const sleep = ms => new Promise(r => setTimeout(r, ms));

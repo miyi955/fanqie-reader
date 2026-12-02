@@ -2,7 +2,7 @@
 
 在电脑上完整阅读番茄小说（含锁章/VIP 章）。桌面应用形态，多本书统一管理，可按书控制是否抓取最新章节。
 
-> **维护规则**：当前版本（`v2.1.6`）为功能基线。后续迭代必须保证已有功能完整，改完跑 `npm test` 必须全绿。
+> **维护规则**：当前版本（`v2.1.7`）为功能基线。后续迭代必须保证已有功能完整，改完跑 `npm test` 必须全绿。
 > 基线清单见 [BASELINE.md](BASELINE.md)，逐条列出全部现有能力，是验收标准也是防止误删功能的检查依据。
 >
 > **给别人装**：让对方跑 `node install.mjs`，一条命令完成装依赖 + 自检 + 建图标。细节见 [SETUP.md](SETUP.md)（给 AI 执行的指令），怎么跟对方沟通见 [SHARE.md](SHARE.md)。
@@ -70,6 +70,32 @@ node install.mjs
 - 快捷方式指向 **你自己装的 node**（nvm 的 `v22.23.4`），不依赖任何特定环境
 - 单实例：重复双击不会开第二个，会直接唤起已有窗口
 - 无控制台窗口（快捷方式以最小化方式启动）
+- **名字和图标可以自己改**，改完自动更新快捷方式（见下）
+
+## 改名字和图标
+
+点顶栏右上角的 **`⚙`**：
+
+- 改名字：输入框里改完点「保存名称」
+- 换图标：点「换图标」，选一张图（png/jpg/webp 都行，会自动裁成正方形、生成 7 个尺寸）
+- 还原：「还原默认」回到「番茄小说」+ 内置图标
+
+改完立刻生效，桌面和开始菜单的快捷方式会自动重建。
+
+> **别去快捷方式的「属性」里改。** 那里改的只是 `.lnk` 这一个文件，没进任何配置——下次重跑安装脚本或重建快捷方式就被覆盖回去，看起来就是「改了没生效」。
+> 现在名字和图标存在 `.cache/identity.json`，快捷方式只是它的投影，改一次一直有效。
+>
+> 改名后旧名字的图标会被自动删掉，不会留两个。
+
+命令行也能改：
+
+```bash
+node fanqie.mjs rename 我的书房
+node fanqie.mjs icon D:\图片\icon.png
+node fanqie.mjs icon --reset
+```
+
+> 换图标后 Windows 可能还显示旧图标——那是系统图标缓存。注销重登或重启资源管理器即可。
 
 ## 界面
 
@@ -77,6 +103,7 @@ node install.mjs
 - **筛选**：全部 / 连载中 / 已完结 / 自动追更 / 不追更 / 未下完
 - **搜索**：书名或作者，按 `/` 聚焦
 - **主题**：7 套配色（日间 / 羊皮纸 / 护眼 / 雾蓝 / 灰调 / 夜间 / 纯黑），`◐` 打开色块面板选。书架和阅读器共用同一个设置，换哪个页面都跟随
+- **`⚙`**：改应用名称和图标
 - **右键或 `⋯`**：打开阅读、单独追更、导出 TXT、移出书架
 
 ### 移出书架是安全的
@@ -132,6 +159,8 @@ node install.mjs
 | `node fanqie.mjs rm <id\|链接>` | 移出书架（进回收目录） |
 | `node fanqie.mjs txt <id\|链接>` | 导出 TXT |
 | `node fanqie.mjs shelf` | 生成单文件书架页 |
+| `node fanqie.mjs rename <名字>` | 改应用名并重建快捷方式 |
+| `node fanqie.mjs icon <图片>` / `icon --reset` | 换图标 / 还原内置 |
 
 `<id|链接>` 两种都行：`7686168223049337880` 或完整 URL。
 
@@ -198,9 +227,12 @@ fanqie-reader/
 ├── server.mjs            桌面版本地服务 + API + SSE 进度
 ├── fanqie.mjs            命令行入口
 ├── shelf.mjs             单文件书架页生成器
-├── make-shortcut.ps1     生成桌面/开始菜单快捷方式
-├── make-icon.mjs         生成应用图标
-├── icon.ico / icon.png   应用图标
+├── make-shortcut.ps1     生成桌面/开始菜单快捷方式（读 identity.json，不写死名字）
+├── make-icon.mjs         生成内置默认图标
+├── app-icon.mjs          任意图片 → 多尺寸 ICO（内置图标与用户换图标共用）
+├── identity-test.mjs     名称与图标落盘的回归测试
+├── look-ui-test.mjs      外观面板的真实浏览器端到端测试
+├── icon.ico / icon.png   内置应用图标
 ├── template/
 │   ├── app.html          桌面应用界面
 │   ├── shelf.html        单文件书架页模板（离线分享用）
@@ -217,16 +249,18 @@ fanqie-reader/
 | 脚本 | 覆盖 |
 |---|---|
 | `npm test` / `node run-all.mjs` | 一键跑下面全部套件（自己造数据、起服务、跑完收掉） |
-| `node server-smoke.mjs <baseUrl>` | 服务端 47 条断言：路由、封面、阅读器、开关落盘、偏好与进度、SSE |
+| `node server-smoke.mjs <baseUrl>` | 服务端 61 条断言：路由、封面、阅读器、开关落盘、偏好与进度、身份接口、SSE |
 | `node device-pool-test.mjs` | 设备配额识别与退役 14 条：`code=110` 空响应必须判为耗尽、`acquire` 不得全挤一台 |
+| `node identity-test.mjs` | 名称与图标 45 条：落盘、清洗、ICO 结构、快捷方式脚本不硬编码 |
 | `node shelf-smoke.mjs` | 单文件书架页 22 条 jsdom 断言 |
 | `node reader-test.mjs` | 阅读器 67 条：返回书架 / 行间距 / 目录倒序 / 全局偏好 / 主题 / 进度 |
 | `node shot-theme.mjs` | 7 套主题真实渲染 + 跨页跟随（需 playwright-core） |
+| `node look-ui-test.mjs` | 外观面板真实浏览器全链路 15 条：改名 / 换图标 / 还原 |
 | `node logic-test.mjs` | 追更规则：6 条固定用例 + 按书架实际书目逐本验证（完结跳过 / 缺章补齐 / 开关生效） |
 | `node trash-test.mjs` | 移出书架进回收目录，9 条 |
 | `node single-instance-test.mjs` | 重复启动复用实例 |
 | `node coldstart-test.mjs` | 冷启动 11 条：陈旧记录不误连、旧格式记录被忽略、第二实例自动退出、自脱离真的起来 |
-| `node baseline-guard.mjs` | 功能完整性 153 条：路由、命令、导出、关键语义、数据字段、UI 元素、自检隔离、设备配额 |
+| `node baseline-guard.mjs` | 功能完整性 167 条：路由、命令、导出、关键语义、数据字段、UI 元素、自检隔离、设备配额、身份 |
 | `node seed-fixture.mjs` | 造离线测试数据（无书时 `run-all` 会自动调它） |
 
 `node_modules` 里的 `jsdom` 是测试依赖，`playwright-core` 只有截图脚本用。`run-all.mjs` 在 `.cache` 为空时会自动调用 `seed-fixture.mjs` 造 3 本假书（id 固定 `900000000000000000x`），所以新克隆的仓库直接 `npm test` 就能跑。真书进来后不会被覆盖。清掉假数据：`node seed-fixture.mjs --clean`。

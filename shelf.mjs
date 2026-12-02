@@ -11,7 +11,7 @@ import { existsSync, readFileSync, writeFileSync, renameSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-import { HERE, CACHE, COVERS, scanBooks, injectTheme } from './core.mjs';
+import { HERE, CACHE, COVERS, scanBooks, injectTheme, injectIdentity } from './core.mjs';
 
 const SHELF_JSON = join(CACHE, 'shelf.json');
 
@@ -58,6 +58,7 @@ export async function buildShelf() {
 
   let html = await readFile(join(HERE, 'template', 'shelf.html'), 'utf8');
   html = html.replace('/*__SHELF_DATA__*/[]', payload);
+  html = injectIdentity(html);   // 应用名，改名后重新生成就跟着变
   html = injectTheme(html);      // 主题配色与清单，与桌面版同一份
   const file = join(HERE, '书架.html');
   await writeFile(file, html, 'utf8');

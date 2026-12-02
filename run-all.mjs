@@ -15,6 +15,11 @@ env.FANQIE_INSTANCE = `.cache/instance-${PORT}.json`;
 // 偏好和进度也隔离：自检会写入假字号、假进度，绝不能落到用户真实的 prefs.json / progress.json 上
 env.FANQIE_PREFS = `.cache/prefs-test.json`;
 env.FANQIE_PROGRESS = `.cache/progress-test.json`;
+// 名字和图标同理：自检会把「我的书库」这种假名字 + 假图标写进去，
+// 落到真实文件上的话，桌面快捷方式就被改掉名了。
+env.FANQIE_IDENTITY = `.cache/identity-test.json`;
+env.FANQIE_ICON = `.cache/app-test.ico`;
+env.FANQIE_ICON_PNG = `.cache/app-test.png`;
 
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 
@@ -76,6 +81,7 @@ if (!gen.out.includes('书架已生成')) {
 const suite = [
   ['server-smoke.mjs', [BASE], '服务端接口', 'ALL_PASS'],
   ['device-pool-test.mjs', [], '设备配额与退役', 'DEVICE_POOL_OK'],
+  ['identity-test.mjs', [], '名称与图标', 'IDENTITY_OK'],
   ['logic-test.mjs', [], '追更规则', 'ALL_PASS'],
   ['trash-test.mjs', [], '删除保护', 'ALL_PASS'],
   ['shelf-smoke.mjs', [], '书架页', 'ALL_PASS'],
@@ -98,7 +104,8 @@ srv.kill();
 await sleep(500);
 
 // 清掉隔离出来的测试数据，别在 .cache 里越积越多
-for (const f of ['prefs-test.json', 'progress-test.json', `instance-${PORT}.json`]) {
+for (const f of ['prefs-test.json', 'progress-test.json', `instance-${PORT}.json`,
+                 'identity-test.json', 'app-test.ico', 'app-test.png']) {
   try { unlinkSync(join(HERE, '.cache', f)); } catch {}
 }
 

@@ -28,7 +28,9 @@ import {
   scanBooks, downloadBook, updateAll, updateOne,
   setAutoUpdate, removeBook, exportTxt, searchBooks, createPool,
   loadStore, fromInput, readerPath, fmtWords, envPath,
-  loadPrefs, savePrefs, loadProgress, saveProgress, injectTheme,
+  loadPrefs, savePrefs, loadProgress, saveProgress, injectTheme, injectIdentity,
+  loadIdentity, saveIdentity, setIcon, resetIcon, iconPath, sanitizeName,
+  CUSTOM_ICON_PNG,
 } from './core.mjs';
 import { isValidTheme } from './theme.mjs';
 
@@ -208,12 +210,12 @@ function json(res, code, obj) {
   res.end(body);
 }
 
-function readBody(req) {
+function readBody(req, limit = 1e6) {
   return new Promise((resolve, reject) => {
     let buf = '';
     req.on('data', c => {
       buf += c;
-      if (buf.length > 1e6) { reject(new Error('请求体过大')); req.destroy(); }
+      if (buf.length > limit) { reject(new Error('请求体过大')); req.destroy(); }
     });
     req.on('end', () => {
       try { resolve(buf ? JSON.parse(buf) : {}); } catch { reject(new Error('请求体不是合法 JSON')); }
@@ -234,15 +236,20 @@ async function serveFile(res, path, mime) {
 }
 
 /**
- * 书架页不是预生成的，是每次请求时读模板 + 注入主题。
- * 好处：改主题只改 theme.mjs，刷一下页面就生效，不用重新构建。
+ * 书架页不是预生成的，是每次请求时读模板 + 注入主题与名字。
+ * 好处：改主题/改名只改一处，刷一下页面就生效，不用重新构建。
+ * 缓存按「主题版本 + 名字」做键，改名后旧缓存自然失效。
  */
 let appHtmlCache = null;
+let appHtmlKey = '';
 async function serveApp(res) {
   try {
-    if (!appHtmlCache) {
+    const id = loadIdentity();
+    const key = id.name + '|' + id.icon;
+    if (!appHtmlCache || appHtmlKey !== key) {
       const raw = await readFile(join(HERE, 'template', 'app.html'), 'utf8');
-      appHtmlCache = injectTheme(raw);
+      appHtmlCache = injectIdentity(injectTheme(raw), id);
+      appHtmlKey = key;
     }
     const buf = Buffer.from(appHtmlCache, 'utf8');
     res.writeHead(200, { 'Content-Type': MIME['.html'], 'Content-Length': buf.length, 'Cache-Control': 'no-store' });
@@ -428,6 +435,67 @@ const server = createServer(async (req, res) => {
         return json(res, 200, { ok: true, dir });
       }
 
+      /* ---------- 应用身份（名字 / 图标） ---------- */
+      // 落盘 .cache/identity.json。make-shortcut.ps1 读这个文件重建快捷方式，
+      // 所以改一次就一直生效 —— 不再被安装脚本覆盖回「番茄小说」。
+      if (method === 'GET' && p === '/api/identity') {
+        const id = loadIdentity();
+        return json(res, 200, { ...id, iconUrl: '/api/icon?v=' + encodeURIComponent(id.icon || 'default') });
+      }
+
+      if (method === 'POST' && p === '/api/identity') {
+        const body = await readBody(req);
+        if (body.name !== undefined && !sanitizeName(body.name)) {
+          return json(res, 400, { error: '名称不能为空' });
+        }
+        const next = await saveIdentity({ name: body.name });
+        broadcast('identity', next);
+        return json(res, 200, { ...next, needShortcut: true });
+      }
+
+      // 换图标：前端把图片转成 dataURL 传上来（不引 multipart，省一个依赖）
+      if (method === 'POST' && p === '/api/identity/icon') {
+        const body = await readBody(req, 8e6);
+        const m = /^data:image\/(png|jpeg|jpg|webp|gif|bmp);base64,(.+)$/i.exec(String(body.dataUrl || ''));
+        if (!m) return json(res, 400, { error: '图标需要是图片（png/jpg/webp/bmp）' });
+        let buf;
+        try { buf = Buffer.from(m[2], 'base64'); } catch { return json(res, 400, { error: '图片数据解不开' }); }
+        if (buf.length < 64) return json(res, 400, { error: '图片太小，可能不是有效文件' });
+        try {
+          const next = await setIcon(buf);
+          const out = { ...next, iconUrl: '/api/icon?v=' + Date.now(), needShortcut: true };
+          broadcast('identity', out);
+          return json(res, 200, out);
+        } catch (e) {
+          return json(res, 400, { error: '这个图片转不成图标：' + String(e.message).slice(0, 80) });
+        }
+      }
+
+      // 还原内置图标
+      if (method === 'POST' && p === '/api/identity/icon/reset') {
+        const next = await resetIcon();
+        const out = { ...next, iconUrl: '/api/icon?v=' + Date.now(), needShortcut: true };
+        broadcast('identity', out);
+        return json(res, 200, out);
+      }
+
+      // 图标预览。换过图标读 .cache/app.png，否则回退到内置 icon.png。
+      if (method === 'GET' && p === '/api/icon') {
+        const candidates = [CUSTOM_ICON_PNG, join(HERE, 'icon.png')];
+        for (const f of candidates) {
+          if (existsSync(f)) {
+            return serveFile(res, f, 'image/png');
+          }
+        }
+        res.writeHead(404); return res.end('');
+      }
+
+      // 让快捷方式跟着改名/换图标重建。跑完把结果读回来告诉前端。
+      if (method === 'POST' && p === '/api/identity/apply') {
+        const r = await applyShortcut();
+        return json(res, r.ok ? 200 : 500, r);
+      }
+
       return json(res, 404, { error: 'no such api' });
     } catch (e) {
       return json(res, 500, { error: String(e.message) });
@@ -460,6 +528,54 @@ function startIdleTimer() {
     server.close();
     setTimeout(() => process.exit(0), 300);
   }, 60 * 1000);
+}
+
+/* ================= 快捷方式重建 =================
+ * 用户改名 / 换图标之后，桌面和开始菜单那两枚 .lnk 还指着旧名字旧图标。
+ * 这里直接调 make-shortcut.ps1 重跑一遍 —— 它读 identity.json，
+ * 顺便把指向本项目、但名字已经不是当前名字的旧 .lnk 删掉（否则会剩两个图标）。
+ * 非 Windows 直接返回 unsupported，前端只提示「名字已保存，图标需自己换」。
+ */
+function applyShortcut() {
+  return new Promise(resolve => {
+    if (process.platform !== 'win32') {
+      return resolve({ ok: false, unsupported: true, message: '当前系统不支持自动重建快捷方式' });
+    }
+    // 自检必须能关掉这一步：否则跑一次 UI 测试就重写了用户的桌面快捷方式。
+    // （这个坑踩过：测试把桌面图标重建了一轮，虽然名字恰好没变，但行为本身不该发生。）
+    if (process.env.FANQIE_NO_SHORTCUT === '1') {
+      return resolve({ ok: true, skipped: true, links: [], dropped: [], message: '已跳过（自检模式）' });
+    }
+    const ps = join(HERE, 'make-shortcut.ps1');
+    if (!existsSync(ps)) return resolve({ ok: false, message: '缺少 make-shortcut.ps1' });
+
+    const child = spawn('powershell', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', ps], {
+      cwd: HERE, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'],
+    });
+    let out = '';
+    child.stdout.on('data', d => out += d);
+    child.stderr.on('data', d => out += d);
+    const timer = setTimeout(() => { try { child.kill(); } catch {} }, 25000);
+    child.on('exit', code => {
+      clearTimeout(timer);
+      let links = [], dropped = [], name = '', icon = '';
+      try {
+        const txt = readFileSync(join(HERE, 'shortcut-result.txt'), 'utf8');
+        for (const line of txt.split('\n')) {
+          const s = line.trim();
+          if (s.startsWith('OK ')) links.push(s.slice(3).trim());
+          else if (s.startsWith('DROP ')) dropped.push(s.slice(5).trim());
+          else if (s.startsWith('NAME ')) name = s.slice(5).trim();
+          else if (s.startsWith('ICON ')) icon = s.slice(5).trim();
+        }
+      } catch {}
+      resolve({
+        ok: code === 0, code, links, dropped, name, icon,
+        message: code === 0 ? '快捷方式已更新' : ('脚本退出码 ' + code + '：' + out.trim().split('\n').slice(-3).join(' ')),
+      });
+    });
+    child.on('error', e => { clearTimeout(timer); resolve({ ok: false, message: String(e.message) }); });
+  });
 }
 
 /* ================= 启动 ================= */

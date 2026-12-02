@@ -16,6 +16,9 @@ function testEnv() {
   e.FANQIE_INSTANCE = '.cache/instance-shot.json';
   e.FANQIE_PREFS = '.cache/prefs-test.json';
   e.FANQIE_PROGRESS = '.cache/progress-test.json';
+  e.FANQIE_IDENTITY = '.cache/identity-test.json';
+  e.FANQIE_ICON = '.cache/app-test.ico';
+  e.FANQIE_ICON_PNG = '.cache/app-test.png';
   return e;
 }
 

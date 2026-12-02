@@ -19,7 +19,8 @@ async function get(path, asText = false) {
   // 首页
   const idx = await get('/', true);
   ok(idx.status === 200, 'GET / 返回 200', idx.status);
-  ok(idx.body.includes('我的书架'), '首页含标题');
+  ok(idx.body.includes('__APP_NAME__') === false, '首页应用名已注入（没有残留占位符）');
+  ok(/<title>[^<]+ · 书架<\/title>/.test(idx.body), '首页标题带应用名');
   ok(idx.body.includes('/api/shelf'), '首页引用了 API');
 
   // 书架
@@ -162,6 +163,58 @@ async function get(path, asText = false) {
   ok(appHtml.body.includes('const THEMES'), '书架页含主题清单');
   ok(!appHtml.body.includes('__THEME_CSS__'), '书架页占位符已替换');
   ok(!appHtml.body.includes('__THEME_META__'), '书架页主题清单占位符已替换');
+
+  /* ---------- 应用身份（名字 / 图标） ----------
+   * 这组跑在隔离的 identity-test.json 上（run-all 注入 FANQIE_IDENTITY），
+   * 不会碰到用户真实的名字和图标。
+   */
+  const id0 = await get('/api/identity');
+  ok(id0.status === 200, 'GET /api/identity 返回 200', id0.status);
+  ok(typeof id0.body.name === 'string' && id0.body.name.length > 0, '默认有名称', id0.body.name);
+  ok(typeof id0.body.iconUrl === 'string' && id0.body.iconUrl.startsWith('/api/icon'), '带图标预览地址');
+
+  const rename = await fetch(BASE + '/api/identity', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ name: '测试书库' }),
+  });
+  ok(rename.status === 200, 'POST /api/identity 改名返回 200', rename.status);
+
+  const id1 = await get('/api/identity');
+  ok(id1.body.name === '测试书库', '改名已落盘', id1.body.name);
+
+  const home2 = await get('/', true);
+  ok(home2.body.includes('<title>测试书库 · 书架</title>'), '改名后首页标题跟着变');
+
+  const empty = await fetch(BASE + '/api/identity', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ name: '   ' }),
+  });
+  ok(empty.status === 400, '空名称被拒绝', empty.status);
+
+  const nasty = await fetch(BASE + '/api/identity', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ name: 'a/b\\c:d*e?f"g<h>i|j' }),
+  });
+  ok(nasty.status === 200, '带非法字符的名称也能存（会被清洗）', nasty.status);
+  const id2 = await get('/api/identity');
+  ok(!/[\\/:*?"<>|]/.test(id2.body.name), '非法字符已清掉', id2.body.name);
+
+  const badIcon = await fetch(BASE + '/api/identity/icon', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ dataUrl: 'not-an-image' }),
+  });
+  ok(badIcon.status === 400, '非图片 dataUrl 被拒绝', badIcon.status);
+
+  const icon0 = await fetch(BASE + '/api/icon');
+  ok(icon0.status === 200, 'GET /api/icon 返回 200', icon0.status);
+  ok((icon0.headers.get('content-type') || '').includes('image/png'), '图标是 png');
+  ok(Buffer.from(await icon0.arrayBuffer()).length > 100, '图标非空');
+
+  // 收尾：名字改回去，别给后面的套件留个「测试书库」
+  await fetch(BASE + '/api/identity', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ name: '番茄小说' }),
+  });
 
   console.log(`\n通过 ${pass}  失败 ${fail}`);
   console.log(fail === 0 ? 'ALL_PASS' : 'HAS_FAIL');

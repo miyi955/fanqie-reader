@@ -23,9 +23,9 @@
  *
  * 内容来源：番茄 App 客户端接口（非官方开放平台），仅供个人阅读学习使用。
  */
-import { existsSync } from 'node:fs';
-import { spawn } from 'node:child_process';
-import { join } from 'node:path';
+import { existsSync, readFileSync } from 'node:fs';
+import { spawn, execFileSync } from 'node:child_process';
+import { join, isAbsolute } from 'node:path';
 
 import {
   HERE, CACHE,
@@ -33,6 +33,7 @@ import {
   setAutoUpdate, removeBook, exportTxt, searchBooks, createPool,
   loadStore, fromInput, fetchCatalog, fmtWords, bookCachePath,
   rebuildReaders,
+  loadIdentity, saveIdentity, setIcon, resetIcon, iconPath,
 } from './core.mjs';
 import { buildShelf } from './shelf.mjs';
 
@@ -283,6 +284,68 @@ async function doRebuild(onlyRaw) {
   log(`\n重建 ${okCount} 本${badCount ? `，失败 ${badCount} 本` : ''}`);
 }
 
+/* ================= 改名 / 换图标 =================
+ * 桌面版也能改（右上角 ⚙），这里给的是不开界面时的入口。
+ * 改完都会重跑一次 make-shortcut.ps1，让桌面图标跟着变。
+ */
+function applyShortcutSync() {
+  if (process.platform !== 'win32') {
+    log(`${C.y}非 Windows，跳过快捷方式重建${C.r}`);
+    return;
+  }
+  const ps = join(HERE, 'make-shortcut.ps1');
+  if (!existsSync(ps)) { log(`${C.y}缺少 make-shortcut.ps1，跳过${C.r}`); return; }
+  try {
+    execFileSync('powershell', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', ps], {
+      cwd: HERE, stdio: 'ignore', windowsHide: true, timeout: 25000,
+    });
+    const txt = readFileSync(join(HERE, 'shortcut-result.txt'), 'utf8');
+    for (const line of txt.split('\n')) {
+      const s = line.trim();
+      if (s.startsWith('OK ')) log(`${C.g}✔${C.r} ${s.slice(3).trim()}`);
+      else if (s.startsWith('DROP ')) log(`${C.d}清理旧图标 ${s.slice(5).trim()}${C.r}`);
+    }
+  } catch (e) {
+    log(`${C.y}快捷方式没更新：${e.message}${C.r}`);
+  }
+}
+
+async function doRename(name) {
+  if (!name || !name.trim()) {
+    const cur = loadIdentity();
+    log(`当前名称：${C.b}${cur.name}${C.r}`);
+    log(`${C.d}用法：node fanqie.mjs rename "新名字"${C.r}`);
+    return;
+  }
+  const next = await saveIdentity({ name });
+  log(`${C.g}✔${C.r} 名称改为 ${C.b}${next.name}${C.r}`);
+  applyShortcutSync();
+}
+
+async function doIcon(file) {
+  if (!file) {
+    const cur = loadIdentity();
+    log(`当前图标：${C.b}${iconPath(cur)}${C.r}${cur.icon ? '' : ` ${C.d}（内置）${C.r}`}`);
+    log(`${C.d}用法：node fanqie.mjs icon <图片路径>    还原：node fanqie.mjs icon --reset${C.r}`);
+    return;
+  }
+  if (file === '--reset' || file === 'reset') {
+    await resetIcon();
+    log(`${C.g}✔${C.r} 已还原为内置图标`);
+    applyShortcutSync();
+    return;
+  }
+  const abs = isAbsolute(file) ? file : join(process.cwd(), file);
+  if (!existsSync(abs)) die(`找不到文件：${abs}`);
+  try {
+    await setIcon(abs);
+  } catch (e) {
+    die('这张图转不成图标：' + e.message);
+  }
+  log(`${C.g}✔${C.r} 图标已更换 ${C.d}${abs}${C.r}`);
+  applyShortcutSync();
+}
+
 /* ================= 入口 ================= */
 (async () => {
   try {
@@ -298,6 +361,8 @@ async function doRebuild(onlyRaw) {
       case 'auto':   doAuto(args[0], args[1]); break;
       case 'rm': case 'remove': await doRm(args[0]); break;
       case 'rebuild': await doRebuild(args[0]); break;
+      case 'rename': await doRename(args.join(' ')); break;
+      case 'icon':   await doIcon(args[0]); break;
       default:
         log(`
 ${C.b}番茄小说 · 个人书架${C.r}
@@ -314,6 +379,8 @@ ${C.b}番茄小说 · 个人书架${C.r}
   ${C.c}node fanqie.mjs txt  <id|链接>${C.r}         导出 TXT
   ${C.c}node fanqie.mjs rebuild${C.r}                按当前模板重建所有阅读器
   ${C.c}node fanqie.mjs shelf${C.r}                  刷新书架页面
+  ${C.c}node fanqie.mjs rename "新名字"${C.r}        改应用名称（含桌面图标）
+  ${C.c}node fanqie.mjs icon <图片|--reset>${C.r}    换应用图标 / 还原默认
 
 ${C.d}选项
   --from N --to M      只下指定区间（例如 --from 1 --to 100）

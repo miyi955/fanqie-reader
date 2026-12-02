@@ -11,6 +11,9 @@ const env = cleanEnv();
 env.FANQIE_INSTANCE = '.cache/instance-coldstart.json';
 env.FANQIE_PREFS = '.cache/prefs-test.json';
 env.FANQIE_PROGRESS = '.cache/progress-test.json';
+env.FANQIE_IDENTITY = '.cache/identity-test.json';
+env.FANQIE_ICON = '.cache/app-test.ico';
+env.FANQIE_ICON_PNG = '.cache/app-test.png';
 const INSTANCE = HERE + '/.cache/instance-coldstart.json';
 
 const sleep = ms => new Promise(r => setTimeout(r, ms));

@@ -295,6 +295,55 @@ check('设备池有专门的回归套件',
   existsSync(join(HERE, 'device-pool-test.mjs')) && /device-pool-test/.test(runner),
   '没有测试守着，这个 bug 会再次静默复发');
 
+/* ---------- 18. 名字与图标必须可改且落在文件里（v2.1.7） ---------- */
+// 教训：名字和图标写死在 make-shortcut.ps1 里，用户在「属性」手改，
+// 下次重建就被覆盖 —— 手改的内容从来没进过任何配置文件，所以"改了没生效"。
+// 现在必须满足：① 存在 identity.json 这一份可写入的配置；② 脚本读它而不是硬编码；
+// ③ 改完能重建快捷方式（否则用户得自己去属性里改，又回到老问题）。
+const psSrc = read('make-shortcut.ps1');
+check('应用身份落在 identity.json（不是只存在于 .lnk 属性里）',
+  /IDENTITY_PATH/.test(coreSrc) && /identity\.json/.test(coreSrc),
+  '没有配置文件的话，手改的东西下次重建就丢了');
+check('有读取/保存身份的函数',
+  /export function loadIdentity/.test(coreSrc) && /export function saveIdentity/.test(coreSrc));
+check('名称做清洗（防路径非法字符与超长）',
+  /export function sanitizeName/.test(coreSrc),
+  '名字会进文件名和 .lnk，不清洗会写出非法路径');
+check('保存身份的写入链失败后可恢复',
+  /identityChain[\s\S]{0,120}\.catch\(\(\) => \{\}\)/.test(coreSrc),
+  '一次空名字抛错后，链条若不复位会让后续所有保存都失败');
+check('图标可换可还原',
+  /export async function setIcon/.test(coreSrc) && /export async function resetIcon/.test(coreSrc));
+check('快捷方式脚本读 identity.json 而非写死名字',
+  /identity\.json/.test(psSrc),
+  '写死名字 = 用户改一次被覆盖一次');
+check('快捷方式脚本按 UTF8 读 JSON',
+  /Get-Content -Raw -Encoding UTF8/.test(psSrc),
+  'PS 5.1 默认按 ANSI 读，中文名会变乱码');
+check('改名后清理旧名字的快捷方式',
+  /Remove-StaleShortcuts/.test(psSrc),
+  '不清就会剩两个图标，用户以为改名失败');
+check('前端有改名/换图标入口',
+  /id="btnLook"/.test(app) && /id="lookName"/.test(app) && /id="lookFile"/.test(app));
+check('身份存服务端不存 localStorage',
+  /\/api\/identity/.test(app) && !/localStorage[\s\S]{0,80}identity/.test(app),
+  '存 localStorage 换端口就没了（v2.1.4 踩过的坑）');
+check('有重建快捷方式的接口',
+  /'\/api\/identity\/apply'/.test(server));
+check('身份有专门的回归套件',
+  existsSync(join(HERE, 'identity-test.mjs')) && /identity-test/.test(runner),
+  '没有测试守着，改回硬编码也没人拦');
+check('自检隔离了身份文件',
+  /FANQIE_IDENTITY/.test(runner),
+  '不隔离的话跑一次测试就把用户的名字改成测试值');
+// v2.1.7 补：改名会触发重建桌面快捷方式，这是用户可见的副作用。
+// 自检必须能整条关掉，而不是"跑了但碰巧没造成伤害"。
+check('自检能彻底关掉快捷方式重建',
+  /FANQIE_NO_SHORTCUT/.test(server) &&
+  /FANQIE_NO_SHORTCUT/.test(psSrc) &&
+  /FANQIE_NO_SHORTCUT/.test(read('look-ui-test.mjs')),
+  '服务端、脚本、UI 测试三处都要认这个开关，否则跑测试会重写用户桌面图标');
+
 /* ---------- 输出 ---------- */
 console.log('\n=== 功能完整性守卫 ===\n');
 for (const [st, name, hint] of results) {

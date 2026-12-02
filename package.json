@@ -1,6 +1,6 @@
 {
   "name": "fanqie-reader",
-  "version": "2.1.6",
+  "version": "2.1.7",
   "private": true,
   "type": "module",
   "description": "番茄小说 个人书架与离线阅读器",

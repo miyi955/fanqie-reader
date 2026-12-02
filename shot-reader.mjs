@@ -16,6 +16,9 @@ const env = cleanEnv();
 env.FANQIE_INSTANCE = '.cache/instance-shot-reader.json';
 env.FANQIE_PREFS = '.cache/prefs-test.json';
 env.FANQIE_PROGRESS = '.cache/progress-test.json';
+env.FANQIE_IDENTITY = '.cache/identity-test.json';
+env.FANQIE_ICON = '.cache/app-test.ico';
+env.FANQIE_ICON_PNG = '.cache/app-test.png';
 
 const srv = spawn(process.execPath, ['server.mjs', '--foreground', '--no-open', '--port', String(PORT)], {
   cwd: HERE, env, stdio: 'ignore', windowsHide: true,

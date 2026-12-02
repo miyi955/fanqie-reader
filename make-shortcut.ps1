@@ -1,6 +1,19 @@
 # Create desktop + Start Menu shortcuts for the Fanqie Novel app.
 # ASCII only: PowerShell 5.1 may read BOM-less files as ANSI.
+#
+# Name and icon are NOT hardcoded here. They come from .cache/identity.json,
+# which the app writes when the user renames it or picks a custom icon.
+# That is the whole point: the user changes the name in the app, this script
+# reproduces it. Editing the .lnk properties by hand would be overwritten on
+# the next run, which is exactly what used to happen.
 $ErrorActionPreference = 'Stop'
+
+# Self-tests set this. Creating or removing desktop shortcuts is a user-visible
+# side effect; a test run must never do it, even indirectly.
+if ($env:FANQIE_NO_SHORTCUT -eq '1') {
+  Write-Output 'skipped (FANQIE_NO_SHORTCUT=1)'
+  exit 0
+}
 
 $here = Split-Path -Parent $MyInvocation.MyCommand.Path
 $server = Join-Path $here 'server.mjs'
@@ -22,8 +35,33 @@ if (-not $node) {
 }
 if (-not $node) { throw 'node.exe not found. Install Node.js 18+ first.' }
 
+# ---- identity: name + icon from .cache/identity.json ----
+$defaultName = "$([char]0x756A)$([char]0x8304)$([char]0x5C0F)$([char]0x8BF4)"   # Fanqie Novel
+$name = $defaultName
 $icon = Join-Path $here 'icon.ico'
-$name = (-join [char[]]@(0x756A,0x8304,0x5C0F,0x8BF4))   # Fanqie Novel
+
+$idFile = Join-Path $here '.cache\identity.json'
+# Allow tests to point at an isolated file. Without this, running the UI test
+# rewrites the user's real desktop shortcut - a side effect nobody asked for.
+if ($env:FANQIE_IDENTITY) {
+  $raw = $env:FANQIE_IDENTITY
+  if ([System.IO.Path]::IsPathRooted($raw)) { $idFile = $raw }
+  else { $idFile = Join-Path $here $raw }
+}
+if (Test-Path $idFile) {
+  try {
+    # -Encoding UTF8 matters: the default in PS 5.1 is ANSI and would mangle Chinese names.
+    $id = Get-Content -Raw -Encoding UTF8 $idFile | ConvertFrom-Json
+    if ($id.name -and $id.name.Trim().Length -gt 0) { $name = $id.name.Trim() }
+    if ($id.icon -and $id.icon.Trim().Length -gt 0) {
+      $p = $id.icon.Trim()
+      if (-not [System.IO.Path]::IsPathRooted($p)) { $p = Join-Path $here $p }
+      if (Test-Path $p) { $icon = $p }
+    }
+  } catch {
+    Write-Output ('WARN identity.json unreadable: ' + $_.Exception.Message)
+  }
+}
 
 $shell = New-Object -ComObject WScript.Shell
 
@@ -39,14 +77,44 @@ function New-AppShortcut([string]$linkPath) {
   return $linkPath
 }
 
+# Older versions used a fixed name. After a rename the old .lnk lingers,
+# so the user sees two icons and thinks the rename failed. Clean up any
+# shortcut in the same folder that points at our server.mjs but has a
+# different filename.
+function Remove-StaleShortcuts([string]$folder, [string]$keepName) {
+  if (-not (Test-Path $folder)) { return @() }
+  $removed = @()
+  Get-ChildItem $folder -Filter *.lnk -ErrorAction SilentlyContinue | ForEach-Object {
+    if ($_.Name -eq $keepName) { return }
+    try {
+      $t = $shell.CreateShortcut($_.FullName)
+      if ($t.Arguments -and $t.Arguments.Contains($server)) {
+        Remove-Item $_.FullName -Force
+        $removed += $_.FullName
+      }
+    } catch {}
+  }
+  return $removed
+}
+
 $targets = @()
+$stale = @()
 $desktop = [Environment]::GetFolderPath('Desktop')
-if ($desktop -and (Test-Path $desktop)) { $targets += New-AppShortcut (Join-Path $desktop "$name.lnk") }
+if ($desktop -and (Test-Path $desktop)) {
+  $stale += Remove-StaleShortcuts $desktop ($name + '.lnk')
+  $targets += New-AppShortcut (Join-Path $desktop ($name + '.lnk'))
+}
 $startMenu = [Environment]::GetFolderPath('Programs')
-if ($startMenu -and (Test-Path $startMenu)) { $targets += New-AppShortcut (Join-Path $startMenu "$name.lnk") }
+if ($startMenu -and (Test-Path $startMenu)) {
+  $stale += Remove-StaleShortcuts $startMenu ($name + '.lnk')
+  $targets += New-AppShortcut (Join-Path $startMenu ($name + '.lnk'))
+}
 
 $out = @()
 $out += 'NODE ' + $node
+$out += 'NAME ' + $name
+$out += 'ICON ' + $icon
 foreach ($t in $targets) { $out += 'OK   ' + $t }
+foreach ($s in $stale)   { $out += 'DROP ' + $s }
 $out | Out-File -FilePath (Join-Path $here 'shortcut-result.txt') -Encoding UTF8
 Write-Output 'done'

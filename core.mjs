@@ -5,10 +5,10 @@
  * 内容来源：番茄 App 客户端接口（非官方开放平台），仅供个人阅读学习使用。
  */
 import { FanqieClient } from 'openfanqie';
-import { readFile, writeFile, mkdir, rename } from 'node:fs/promises';
+import { readFile, writeFile, mkdir, rename, unlink } from 'node:fs/promises';
 import { existsSync, readFileSync, writeFileSync, readdirSync } from 'node:fs';
 import { createRequire } from 'node:module';
-import { dirname, join, basename, isAbsolute } from 'node:path';
+import { dirname, join, basename, isAbsolute, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { themesCss, themeMeta } from './theme.mjs';
@@ -301,6 +301,96 @@ export function savePrefs(patch = {}) {
     return next;
   }).catch(() => loadPrefs());
   return prefsChain;
+}
+
+/* ---------- 应用身份（名字 / 图标） ----------
+ * 以前名字和图标写死在 make-shortcut.ps1 里，用户在「属性」里改完，
+ * 重跑安装脚本又被覆盖回去，看起来就像「改了没生效」。
+ * 现在落盘到 .cache/identity.json，快捷方式脚本读它，改一次就一直生效。
+ */
+export const IDENTITY_PATH = envPath('FANQIE_IDENTITY', join(CACHE, 'identity.json'));
+
+/** 内置图标（仓库自带）。用户换过图标后改用 app.ico（可被环境变量改到别处，供自检隔离）。 */
+export const DEFAULT_ICON = join(HERE, 'icon.ico');
+export const CUSTOM_ICON = envPath('FANQIE_ICON', join(CACHE, 'app.ico'));
+export const CUSTOM_ICON_PNG = envPath('FANQIE_ICON_PNG', join(CACHE, 'app.png'));
+
+/** 存进 identity.json 的路径尽量写成相对项目根，整目录拷走也不断链。 */
+function storedPath(abs) {
+  const rel = relative(HERE, abs);
+  return rel && !rel.startsWith('..') && !isAbsolute(rel) ? rel : abs;
+}
+
+const DEFAULT_IDENTITY = { name: '番茄小说', icon: '' };
+
+/** 名称做基本清洗：去掉路径分隔符和控制字符，长度上限 40 */
+export function sanitizeName(s) {
+  return String(s || '')
+    .replace(/[\\/:*?"<>|\r\n\t]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, 40);
+}
+
+export function loadIdentity() {
+  let raw = {};
+  try { raw = JSON.parse(readFileSync(IDENTITY_PATH, 'utf8')) || {}; } catch {}
+  const name = sanitizeName(raw.name) || DEFAULT_IDENTITY.name;
+  const icon = typeof raw.icon === 'string' ? raw.icon : '';
+  return { name, icon };
+}
+
+/** 当前生效的图标文件。用户换过且文件还在，就用自定义的。 */
+export function iconPath(id = loadIdentity()) {
+  if (id.icon) {
+    const p = isAbsolute(id.icon) ? id.icon : join(HERE, id.icon);
+    if (existsSync(p)) return p;
+  }
+  return DEFAULT_ICON;
+}
+
+let identityChain = Promise.resolve();
+
+export function saveIdentity(patch = {}) {
+  identityChain = identityChain
+    // 上一次失败不能把后面的写全废掉：链条必须自己恢复。
+    // （这个坑真实踩过：一次空名字抛错后，所有后续保存都跟着失败。）
+    .catch(() => {})
+    .then(async () => {
+      const cur = loadIdentity();
+      const next = { ...cur };
+      if (patch.name !== undefined) {
+        const n = sanitizeName(patch.name);
+        if (!n) throw new Error('名称不能为空');
+        next.name = n;
+      }
+      if (patch.icon !== undefined) next.icon = String(patch.icon || '');
+      await mkdir(CACHE, { recursive: true });
+      const tmp = IDENTITY_PATH + '.tmp';
+      await writeFile(tmp, JSON.stringify(next, null, 2), 'utf8');
+      await rename(tmp, IDENTITY_PATH);
+      return next;
+    });
+  return identityChain;
+}
+
+/** 还原成内置图标：删掉自定义文件，快捷方式回到 icon.ico */
+export async function resetIcon() {
+  await saveIdentity({ icon: '' });
+  for (const f of [CUSTOM_ICON, CUSTOM_ICON_PNG]) {
+    try { await unlink(f); } catch {}
+  }
+  return loadIdentity();
+}
+
+/** 换图标：把任意图片转成多尺寸 ICO + 一张 PNG 预览 */
+export async function setIcon(input) {
+  const { makeIco, makePreviewPng } = await import('./app-icon.mjs');
+  await mkdir(dirname(CUSTOM_ICON), { recursive: true });
+  const ico = await makeIco(input);
+  await writeFile(CUSTOM_ICON, ico);
+  await writeFile(CUSTOM_ICON_PNG, await makePreviewPng(input));
+  return saveIdentity({ icon: storedPath(CUSTOM_ICON) });
 }
 
 /* ---------- 阅读进度 ----------
@@ -683,6 +773,7 @@ export async function buildReaderFile(store) {
 
   html = html.replace('/*__BOOK_DATA__*/null', payload);
   html = html.replace(/__TITLE__/g, esc(store.title)).replace(/__AUTHOR__/g, esc(store.author || ''));
+  html = injectIdentity(html);
   html = injectTheme(html);
 
   await mkdir(BOOKS, { recursive: true });
@@ -699,6 +790,18 @@ export function injectTheme(html) {
   return html
     .replace('/*__THEME_CSS__*/', themesCss())
     .replace('/*__THEME_META__*/', themeMeta());
+}
+
+/**
+ * 注入应用名。只用 .replace(fn) 形式，避免名字里出现 $& 之类被当成替换模式。
+ * 桌面书架页每次请求都会重新注入（见 server.mjs 的 appHtmlCache）；
+ * 阅读器和离线书架是构建时烤进去的，改名后要 rebuild 才会变 —— 那属于书的标题，本来就该重生成。
+ */
+export function injectIdentity(html, id = loadIdentity()) {
+  const name = esc(id.name);
+  return html
+    .replace(/__APP_NAME__/g, () => name)
+    .replace(/__APP_NAME_JSON__/g, () => jstr(id.name));
 }
 
 /* ================= 重建阅读器 =================
