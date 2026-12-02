@@ -8,7 +8,7 @@ import { FanqieClient } from 'openfanqie';
 import { readFile, writeFile, mkdir, rename } from 'node:fs/promises';
 import { existsSync, readFileSync, writeFileSync, readdirSync } from 'node:fs';
 import { createRequire } from 'node:module';
-import { dirname, join, basename } from 'node:path';
+import { dirname, join, basename, isAbsolute } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { themesCss, themeMeta } from './theme.mjs';
@@ -24,6 +24,16 @@ const req = createRequire(import.meta.url);
 
 /* ================= 小工具 ================= */
 export const sleep = ms => new Promise(r => setTimeout(r, ms));
+
+/**
+ * 环境变量里的路径：相对路径按项目根解析，绝对路径原样用。
+ * 直接 join(CACHE, '.cache/x.json') 会变成 .cache/.cache/x.json —— 这个坑踩过一次。
+ */
+export function envPath(name, fallback) {
+  const v = process.env[name];
+  if (!v) return fallback;
+  return isAbsolute(v) ? v : join(HERE, v);
+}
 
 export function safeName(s) {
   return String(s).replace(/[\\/:*?"<>|]/g, '_').replace(/\s+/g, ' ').trim().slice(0, 80) || 'untitled';
@@ -203,7 +213,8 @@ export const readerPath = id => join(BOOKS, id + '.html');
  * 以前存在浏览器 localStorage 里，按书各存一份、且随端口变化而丢，
  * 现在落到磁盘，换端口、清浏览器数据都不影响。
  */
-export const PREFS_PATH = join(CACHE, 'prefs.json');
+// 自检时用环境变量改到别处，避免把假设置/假进度写进用户真实数据
+export const PREFS_PATH = envPath('FANQIE_PREFS', join(CACHE, 'prefs.json'));
 
 const DEFAULT_PREFS = {
   theme: 'light',
@@ -260,7 +271,7 @@ export function savePrefs(patch = {}) {
  * 追更只会在尾部追加章节，前面的下标不会变，所以进度天然有效。
  * 单独存一个文件，不塞进书籍缓存 —— 缓存被重建时进度不该跟着丢。
  */
-export const PROGRESS_PATH = join(CACHE, 'progress.json');
+export const PROGRESS_PATH = envPath('FANQIE_PROGRESS', join(CACHE, 'progress.json'));
 
 export function loadProgress(bookId = null) {
   let all = {};

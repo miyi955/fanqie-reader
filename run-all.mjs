@@ -1,6 +1,6 @@
 // 一次性跑完所有回归：自己起服务（spawn 管理），跑完收掉。
 import { spawn } from 'node:child_process';
-import { existsSync, readdirSync } from 'node:fs';
+import { existsSync, readdirSync, unlinkSync } from 'node:fs';
 import { join } from 'node:path';
 import { HERE, NODE, cleanEnv } from './test-env.mjs';
 
@@ -12,6 +12,9 @@ const BASE = `http://127.0.0.1:${PORT}`;
 const env = cleanEnv();
 // 实例记录也按端口隔离，避免两个自检抢同一个 .cache/instance.json
 env.FANQIE_INSTANCE = `.cache/instance-${PORT}.json`;
+// 偏好和进度也隔离：自检会写入假字号、假进度，绝不能落到用户真实的 prefs.json / progress.json 上
+env.FANQIE_PREFS = `.cache/prefs-test.json`;
+env.FANQIE_PROGRESS = `.cache/progress-test.json`;
 
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 
@@ -92,5 +95,11 @@ for (const [file, args, label, token] of suite) {
 
 srv.kill();
 await sleep(500);
+
+// 清掉隔离出来的测试数据，别在 .cache 里越积越多
+for (const f of ['prefs-test.json', 'progress-test.json', `instance-${PORT}.json`]) {
+  try { unlinkSync(join(HERE, '.cache', f)); } catch {}
+}
+
 console.log(failed === 0 ? 'ALL_SUITES_PASS' : `FAILED_SUITES=${failed}`);
 process.exit(failed === 0 ? 0 : 1);

@@ -159,6 +159,9 @@ node seed-fixture.mjs --clean
 
 （这条是真实事故：开发时用过一次 `find .cache -name "*.json" -delete`，5 本书 50MB 缓存、全部阅读器和封面一次性清空，只能重新下载。）
 
+**7. 不要为了「清理测试痕迹」去动用户的 `prefs.json` / `progress.json` / `instance.json`。**
+自检脚本已经通过 `FANQIE_PREFS` / `FANQIE_PROGRESS` / `FANQIE_INSTANCE` 把数据写到 `.cache/prefs-test.json` 这类独立文件，跑完自动删。如果发现 `.cache` 里有测试残留，删那些带 `-test` / `-selftest` / `-coldstart` / `-shot` 的就行，**别碰没有后缀的那三个**——那是用户真实的阅读位置和窗口关联记录。
+
 ---
 
 ## 装好之后用户会问的事
@@ -175,6 +178,7 @@ node seed-fixture.mjs --clean
 | 字号/字体/行距改了，换本书还是原来的吗？ | 是。这些是全局设置，一份对所有书生效，存在 `.cache/prefs.json` |
 | 追更之后阅读进度会不会丢？ | 不会。进度存在 `.cache/progress.json`，按章节位置记，追更只往尾部追加章节，不影响已经在读的位置 |
 | 端口被别人占了怎么办？ | 会自动顺延到 47888/47889…，日志里会打印实际地址。进度和设置都在磁盘上，换端口不影响 |
+| 跑完 `npm test` 我读到一半的书怎么跳到第 8 章了？ | 这是 v2.1.4 的 bug，v2.1.5 已修。现在测试数据全走独立文件，不会再碰你的进度 |
 
 ---
 

@@ -4,7 +4,11 @@ import { readFileSync, existsSync, unlinkSync } from 'node:fs';
 import { join } from 'node:path';
 import { HERE, cleanEnv } from './test-env.mjs';
 
-const INST = join(HERE, '.cache', 'instance.json');
+// 用独立的实例记录文件，不碰用户真实的 .cache/instance.json ——
+// 否则自检会把正在使用的窗口关联记录删掉/改掉，下次双击可能接到错误端口。
+const env = cleanEnv();
+env.FANQIE_INSTANCE = '.cache/instance-selftest.json';
+const INST = join(HERE, '.cache', 'instance-selftest.json');
 
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 
@@ -27,7 +31,7 @@ async function ping(port) {
 function startServer(extraArgs = []) {
   return new Promise(resolve => {
     const p = spawn(process.execPath, [join(HERE, 'server.mjs'), '--no-open', '--foreground', ...extraArgs], {
-      cwd: HERE, stdio: ['ignore', 'pipe', 'pipe'], env: cleanEnv(),
+      cwd: HERE, stdio: ['ignore', 'pipe', 'pipe'], env,
     });
     let out = '';
     p.stdout.on('data', d => { out += d; });

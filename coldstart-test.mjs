@@ -4,9 +4,14 @@ import { readFileSync, writeFileSync, existsSync, rmSync } from 'node:fs';
 import { HERE, NODE, ALT_NODE, cleanEnv } from './test-env.mjs';
 
 const M = NODE;
-const INSTANCE = HERE + '/.cache/instance.json';
 
+// 实例记录用独立文件：这套用例会写假记录（port 7897 / pid 1）并反复删除，
+// 落到真实的 .cache/instance.json 上会破坏用户正在用的窗口关联。
 const env = cleanEnv();
+env.FANQIE_INSTANCE = '.cache/instance-coldstart.json';
+env.FANQIE_PREFS = '.cache/prefs-test.json';
+env.FANQIE_PROGRESS = '.cache/progress-test.json';
+const INSTANCE = HERE + '/.cache/instance-coldstart.json';
 
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 let pass = 0, fail = 0;
@@ -95,5 +100,7 @@ console.log('=== 场景 4：自脱离启动（真实双击路径，用系统 nod
 
 console.log('');
 console.log(`通过 ${pass}  失败 ${fail}`);
+// 收尾：删掉本次用的隔离记录，别在 .cache 里留垃圾
+try { rmSync(INSTANCE); } catch {}
 console.log(fail === 0 ? 'ALL_PASS' : 'HAS_FAILURE');
 process.exit(fail === 0 ? 0 : 1);

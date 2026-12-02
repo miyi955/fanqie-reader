@@ -245,6 +245,35 @@ check('服务端提供进度读写接口',
 check('书架页主题在请求时注入',
   /serveApp/.test(serverSrc) && /injectTheme/.test(serverSrc));
 
+/* ---------- 16. 自检不得污染用户真实数据（v2.1.5） ---------- */
+// 教训：server-smoke 写死「第 8 章、滚动 420」并 POST 到 /api/progress，
+// 因为没有隔离文件，测试把这条假进度写进了用户真实的 progress.json ——
+// 用户下次打开那本书就跳到第 8 章。同理，单实例测试会删/改 instance.json，
+// 冷启动测试会往里面写 pid=1 的假记录，都作用在用户的真实文件上。
+const runner = read('run-all.mjs');
+const coreSrc = read('core.mjs');
+
+check('偏好/进度路径可用环境变量隔离',
+  /FANQIE_PREFS/.test(coreSrc) && /FANQIE_PROGRESS/.test(coreSrc),
+  '不能隔离的话，自检写进去的假数据会盖掉用户真实阅读位置');
+check('环境变量给相对路径时按项目根解析（不重复拼 .cache）',
+  /export function envPath/.test(coreSrc) && /isAbsolute\(v\)/.test(coreSrc),
+  'join(CACHE, ".cache/x.json") 会变成 .cache/.cache/x.json');
+check('run-all 注入隔离的偏好与进度路径',
+  /FANQIE_PREFS\s*=\s*[`'"][^`'"]*prefs/.test(runner) &&
+  /FANQIE_PROGRESS\s*=\s*[`'"][^`'"]*progress/.test(runner));
+check('run-all 跑完清理隔离文件',
+  /prefs-test\.json/.test(runner) && /unlinkSync/.test(runner));
+check('单实例测试不碰真实 instance.json',
+  /instance-selftest\.json/.test(read('single-instance-test.mjs')),
+  '它会 unlink 实例记录，落到真实文件上等于把用户窗口关联删了');
+check('冷启动测试不碰真实 instance.json',
+  /instance-coldstart\.json/.test(read('coldstart-test.mjs')),
+  '它会写入 pid=1 的假记录，真实文件被篡改后双击会接到错误端口');
+check('截图脚本不覆盖真实进度',
+  /FANQIE_PROGRESS/.test(read('shot-theme.mjs')) && /FANQIE_PROGRESS/.test(read('shot-reader.mjs')),
+  '截图会翻章，进度直接落到用户真实阅读位置上');
+
 /* ---------- 输出 ---------- */
 console.log('\n=== 功能完整性守卫 ===\n');
 for (const [st, name, hint] of results) {

@@ -27,7 +27,7 @@ import {
   HERE, CACHE, BOOKS, COVERS,
   scanBooks, downloadBook, updateAll, updateOne,
   setAutoUpdate, removeBook, exportTxt, searchBooks, createPool,
-  loadStore, fromInput, readerPath, fmtWords,
+  loadStore, fromInput, readerPath, fmtWords, envPath,
   loadPrefs, savePrefs, loadProgress, saveProgress, injectTheme,
 } from './core.mjs';
 import { isValidTheme } from './theme.mjs';
@@ -53,7 +53,9 @@ const IDLE_MS = Number(opt('idle', 15 * 60 * 1000));
 
 // 实例记录文件名可按环境变量覆盖：并发跑两套自检时各用各的，避免互相覆盖。
 // 正常运行（双击图标）不设该变量，仍是 instance.json。
-const INSTANCE = join(CACHE, process.env.FANQIE_INSTANCE || 'instance.json');
+// 注意用 envPath 而不是 join(CACHE, ...)：环境变量给的是相对项目根的路径，
+// 直接 join 会拼成 .cache/.cache/xxx。
+const INSTANCE = envPath('FANQIE_INSTANCE', join(CACHE, 'instance.json'));
 const LAUNCH_LOG = join(HERE, 'logs', 'app.log');
 
 // 用来区分"这是我们的服务"和"端口上恰好有个别的 HTTP 服务"。

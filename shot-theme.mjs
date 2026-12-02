@@ -1,6 +1,7 @@
 // 主题与全局偏好截图：验证 7 套配色在两个页面上都真的生效
 import { spawn } from 'node:child_process';
 import { join } from 'node:path';
+import { unlinkSync } from 'node:fs';
 import { HERE, requireFrom, findBrowser, cleanEnv } from './test-env.mjs';
 const { chromium } = requireFrom('playwright-core');
 
@@ -9,8 +10,17 @@ const BASE = `http://127.0.0.1:${PORT}`;
 const ID = process.env.BOOK || '7361653460183288894';
 const OUT = join(HERE, 'screenshots');
 
+// 截图会改偏好、写进度，必须写到独立文件，不能覆盖用户真实的阅读位置
+function testEnv() {
+  const e = cleanEnv();
+  e.FANQIE_INSTANCE = '.cache/instance-shot.json';
+  e.FANQIE_PREFS = '.cache/prefs-test.json';
+  e.FANQIE_PROGRESS = '.cache/progress-test.json';
+  return e;
+}
+
 const srv = spawn(process.execPath, ['server.mjs', '--foreground', '--no-open', '--port', String(PORT)], {
-  cwd: HERE, env: cleanEnv(), stdio: 'ignore', windowsHide: true,
+  cwd: HERE, env: testEnv(), stdio: 'ignore', windowsHide: true,
 });
 
 const sleep = ms => new Promise(r => setTimeout(r, ms));
@@ -126,6 +136,11 @@ await page.evaluate(() => fetch('/api/prefs', {
 
 await browser.close();
 srv.kill();
+
+// 收尾：删掉隔离文件，别在 .cache 里留测试垃圾
+for (const f of ['prefs-test.json', 'progress-test.json', 'instance-shot.json']) {
+  try { unlinkSync(join(HERE, '.cache', f)); } catch {}
+}
 
 console.log(`\n通过 ${pass}  失败 ${fail}`);
 console.log(fail === 0 ? 'SHOT_OK' : 'SHOT_FAIL');

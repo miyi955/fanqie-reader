@@ -130,6 +130,7 @@ async function get(path, asText = false) {
   ok(badTheme.status === 400, '未知主题返回 400', badTheme.status);
 
   // 还原成默认，别影响后续真实使用
+  // （自检跑在独立文件上，见 run-all.mjs 里注入的 FANQIE_PREFS / FANQIE_PROGRESS）
   await fetch(BASE + '/api/prefs', {
     method: 'POST', headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ theme: 'light', fontSize: 19, lineHeight: 1.95, fontFamily: 'serif' }),

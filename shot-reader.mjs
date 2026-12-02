@@ -2,6 +2,7 @@
 // 自己起服务、跑完收掉：沙箱会在工具会话结束时回收子进程，提前起好的服务活不到这里。
 import { spawn } from 'node:child_process';
 import { join } from 'node:path';
+import { unlinkSync } from 'node:fs';
 import { HERE, requireFrom, findBrowser, cleanEnv } from './test-env.mjs';
 const { chromium } = requireFrom('playwright-core');
 
@@ -11,6 +12,10 @@ const ID = process.env.BOOK || '7143038691944959011';
 const OUT = join(HERE, 'screenshots');
 
 const env = cleanEnv();
+// 截图会翻章、写进度，必须落到独立文件，不能覆盖用户真实的阅读位置
+env.FANQIE_INSTANCE = '.cache/instance-shot-reader.json';
+env.FANQIE_PREFS = '.cache/prefs-test.json';
+env.FANQIE_PROGRESS = '.cache/progress-test.json';
 
 const srv = spawn(process.execPath, ['server.mjs', '--foreground', '--no-open', '--port', String(PORT)], {
   cwd: HERE, env, stdio: 'ignore', windowsHide: true,
@@ -78,6 +83,11 @@ const isShelf = await page.evaluate(() => !!document.querySelector('#grid'));
 
 await browser.close();
 srv.kill();
+
+// 收尾：删掉隔离文件，别在 .cache 里留测试垃圾
+for (const f of ['prefs-test.json', 'progress-test.json', 'instance-shot-reader.json']) {
+  try { unlinkSync(join(HERE, '.cache', f)); } catch {}
+}
 
 console.log(JSON.stringify({
   lhVisible,
