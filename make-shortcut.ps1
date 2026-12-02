@@ -116,5 +116,24 @@ $out += 'NAME ' + $name
 $out += 'ICON ' + $icon
 foreach ($t in $targets) { $out += 'OK   ' + $t }
 foreach ($s in $stale)   { $out += 'DROP ' + $s }
+
+# Force Explorer to re-read icons. Windows caches icons by path; rewriting a .lnk
+# with the same name can still show the old bitmap (or the generic fallback).
+# Broadcasting SHCNE_ASSOCCHANGED is the lightest way to drop that cache without
+# killing explorer.
+try {
+  if (-not ('Win32.ShellNotify' -as [type])) {
+    Add-Type -Namespace Win32 -Name ShellNotify -MemberDefinition @"
+[DllImport("shell32.dll", CharSet = CharSet.Auto)]
+public static extern void SHChangeNotify(int eventId, uint flags, IntPtr item1, IntPtr item2);
+"@ -ErrorAction Stop
+  }
+  [Win32.ShellNotify]::SHChangeNotify(0x08000000, 0, [IntPtr]::Zero, [IntPtr]::Zero)
+  $out += 'REFRESH ok'
+} catch {
+  # A failed refresh does not affect whether the shortcut itself is correct.
+  $out += 'REFRESH warn ' + $_.Exception.Message
+}
+
 $out | Out-File -FilePath (Join-Path $here 'shortcut-result.txt') -Encoding UTF8
 Write-Output 'done'

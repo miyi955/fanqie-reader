@@ -2,7 +2,7 @@
 
 在电脑上完整阅读番茄小说（含锁章/VIP 章）。桌面应用形态，多本书统一管理，可按书控制是否抓取最新章节。
 
-> **维护规则**：当前版本（`v2.1.7`）为功能基线。后续迭代必须保证已有功能完整，改完跑 `npm test` 必须全绿。
+> **维护规则**：当前版本（`v2.1.8`）为功能基线。后续迭代必须保证已有功能完整，改完跑 `npm test` 必须全绿。
 > 基线清单见 [BASELINE.md](BASELINE.md)，逐条列出全部现有能力，是验收标准也是防止误删功能的检查依据。
 >
 > **给别人装**：让对方跑 `node install.mjs`，一条命令完成装依赖 + 自检 + 建图标。细节见 [SETUP.md](SETUP.md)（给 AI 执行的指令），怎么跟对方沟通见 [SHARE.md](SHARE.md)。
@@ -95,7 +95,9 @@ node fanqie.mjs icon D:\图片\icon.png
 node fanqie.mjs icon --reset
 ```
 
-> 换图标后 Windows 可能还显示旧图标——那是系统图标缓存。注销重登或重启资源管理器即可。
+> 换图标后 Windows 可能还显示旧图标——那是系统图标缓存。本版已经做了两件事避免它：
+> 每次换图都生成新文件名（`app-<hash>.ico`），并在重建快捷方式后通知资源管理器刷新。
+> 如果还是旧的，注销重登或重启「Windows 资源管理器」即可。
 
 ## 界面
 
@@ -251,7 +253,7 @@ fanqie-reader/
 | `npm test` / `node run-all.mjs` | 一键跑下面全部套件（自己造数据、起服务、跑完收掉） |
 | `node server-smoke.mjs <baseUrl>` | 服务端 61 条断言：路由、封面、阅读器、开关落盘、偏好与进度、身份接口、SSE |
 | `node device-pool-test.mjs` | 设备配额识别与退役 14 条：`code=110` 空响应必须判为耗尽、`acquire` 不得全挤一台 |
-| `node identity-test.mjs` | 名称与图标 45 条：落盘、清洗、ICO 结构、快捷方式脚本不硬编码 |
+| `node identity-test.mjs` | 名称与图标 51 条：落盘、清洗、ICO 帧格式（DIB+PNG）、快捷方式脚本不硬编码 |
 | `node shelf-smoke.mjs` | 单文件书架页 22 条 jsdom 断言 |
 | `node reader-test.mjs` | 阅读器 67 条：返回书架 / 行间距 / 目录倒序 / 全局偏好 / 主题 / 进度 |
 | `node shot-theme.mjs` | 7 套主题真实渲染 + 跨页跟随（需 playwright-core） |
@@ -260,7 +262,7 @@ fanqie-reader/
 | `node trash-test.mjs` | 移出书架进回收目录，9 条 |
 | `node single-instance-test.mjs` | 重复启动复用实例 |
 | `node coldstart-test.mjs` | 冷启动 11 条：陈旧记录不误连、旧格式记录被忽略、第二实例自动退出、自脱离真的起来 |
-| `node baseline-guard.mjs` | 功能完整性 167 条：路由、命令、导出、关键语义、数据字段、UI 元素、自检隔离、设备配额、身份 |
+| `node baseline-guard.mjs` | 功能完整性 169 条：路由、命令、导出、关键语义、数据字段、UI 元素、自检隔离、设备配额、身份、ICO 格式 |
 | `node seed-fixture.mjs` | 造离线测试数据（无书时 `run-all` 会自动调它） |
 
 `node_modules` 里的 `jsdom` 是测试依赖，`playwright-core` 只有截图脚本用。`run-all.mjs` 在 `.cache` 为空时会自动调用 `seed-fixture.mjs` 造 3 本假书（id 固定 `900000000000000000x`），所以新克隆的仓库直接 `npm test` 就能跑。真书进来后不会被覆盖。清掉假数据：`node seed-fixture.mjs --clean`。

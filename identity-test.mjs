@@ -10,8 +10,8 @@
 //
 // 全程跑在隔离文件上（run-all 注入 FANQIE_IDENTITY / FANQIE_ICON），
 // 不会碰到用户真实的名字、图标，也不会动桌面快捷方式。
-import { readFileSync, writeFileSync, existsSync, unlinkSync } from 'node:fs';
-import { join } from 'node:path';
+import { readFileSync, writeFileSync, existsSync, unlinkSync, readdirSync } from 'node:fs';
+import { join, dirname, basename } from 'node:path';
 import { HERE, requireFrom } from './test-env.mjs';
 
 const { JSDOM } = requireFrom('jsdom');
@@ -28,10 +28,20 @@ console.log('=== 1. 名字与图标必须落在文件里 ===');
 const core = await import('./core.mjs');
 const ID_PATH = core.IDENTITY_PATH;
 
-// 从干净状态开始，别读到上一次跑剩下的
-for (const f of [ID_PATH, core.CUSTOM_ICON, core.CUSTOM_ICON_PNG]) {
-  try { unlinkSync(f); } catch {}
+// 从干净状态开始，别读到上一次跑剩下的（自定义图标文件名带 hash，按前缀扫）
+function cleanIcons() {
+  for (const f of [ID_PATH, core.CUSTOM_ICON, core.CUSTOM_ICON_PNG]) {
+    try { unlinkSync(f); } catch {}
+  }
+  const dir = dirname(core.CUSTOM_ICON);
+  const stems = [basename(core.CUSTOM_ICON, '.ico'), basename(core.CUSTOM_ICON_PNG, '.png')];
+  try {
+    for (const f of readdirSync(dir)) {
+      if (stems.some(s => f.startsWith(s + '-'))) { try { unlinkSync(join(dir, f)); } catch {} }
+    }
+  } catch {}
 }
+cleanIcons();
 
 const def = core.loadIdentity();
 ok('没有配置文件时也有默认名称', def.name.length > 0, def.name);
@@ -74,6 +84,16 @@ async function tinyPng(size = 96) {
   return sharp(Buffer.from(svg)).png().toBuffer();
 }
 
+/** 跟 tinyPng 不一样的一张图，用来验证「换图必须换文件名」。 */
+async function anotherPng(size = 96) {
+  const sharp = requireFrom('sharp');
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${size}" height="${size}">
+    <rect width="${size}" height="${size}" fill="#c0392b"/>
+    <rect x="${size / 4}" y="${size / 4}" width="${size / 2}" height="${size / 2}" fill="#f1c40f"/>
+  </svg>`;
+  return sharp(Buffer.from(svg)).png().toBuffer();
+}
+
 const { makeIco, buildIco } = await import('./app-icon.mjs');
 const ico = await makeIco(await tinyPng());
 
@@ -81,36 +101,82 @@ ok('ICO 头合法（reserved=0, type=1）', ico.readUInt16LE(0) === 0 && ico.rea
 const count = ico.readUInt16LE(4);
 ok('ICO 含 7 个尺寸', count === 7, count);
 
-let allPng = true, sizesOk = true;
+// 帧格式必须混合：256 用 PNG（省体积），≤128 用 DIB。
+// 全 PNG 会被资源管理器拒掉整个图标、退回蓝底白圆的默认图标 —— 这就是
+// v2.1.7 用户报「换了图标怎么长这样」的真因。这条断言专防它回退。
+let sizesOk = true, pngFor256 = false, dibForSmall = true;
+const frames = [];
 for (let i = 0; i < count; i++) {
   const o = 6 + i * 16;
   const w = ico.readUInt8(o) || 256;
   const off = ico.readUInt32LE(o + 12);
   const len = ico.readUInt32LE(o + 8);
-  if (ico.slice(off, off + 8).toString('hex') !== '89504e470d0a1a0a') allPng = false;
+  const sig = ico.slice(off, off + 4).toString('hex');
+  const isPng = sig === '89504e47';
+  const isDib = ico.readUInt32LE(off) === 40;   // BITMAPINFOHEADER.biSize
+  frames.push(w + ':' + (isPng ? 'PNG' : isDib ? 'DIB' : '???'));
+  if (w >= 256) { if (isPng) pngFor256 = true; }
+  else if (!isDib) dibForSmall = false;
   if (off + len > ico.length) sizesOk = false;
   if (![16, 24, 32, 48, 64, 128, 256].includes(w)) sizesOk = false;
 }
-ok('每个尺寸的数据都是 PNG（Windows 从 Vista 起支持）', allPng);
 ok('尺寸齐全且偏移不越界', sizesOk);
+ok('256 这一档用 PNG（省体积）', pngFor256, frames.join(' '));
+ok('128 及以下用 DIB，不能用 PNG（否则资源管理器退回默认图标）',
+  dibForSmall, frames.join(' '));
 
 const custom = await core.setIcon(await tinyPng());
 ok('setIcon 记下了自定义图标路径', !!custom.icon && custom.icon.length > 0, custom.icon);
-ok('app.ico 真的生成了', existsSync(core.CUSTOM_ICON), core.CUSTOM_ICON);
-ok('app.png 预览也生成了', existsSync(core.CUSTOM_ICON_PNG));
-ok('iconPath() 指向自定义图标', core.iconPath() === core.CUSTOM_ICON);
 
-const icoBytes = readFileSync(core.CUSTOM_ICON);
+// 换图标必须换文件名。Windows 图标缓存按路径记，覆盖同名文件后桌面可能还是旧图
+// （真实踩过：换了图标，桌面还是那个蓝底白圆的通用回退图标）。
+const customAbs = core.iconPath(custom);
+ok('自定义图标文件真的生成了', existsSync(customAbs), customAbs);
+ok('自定义 ICO 文件名带 hash（不能是固定的 app.ico）',
+  /-[0-9a-f]{8,}\.ico$/i.test(customAbs),
+  customAbs);
+ok('iconPath() 指向自定义图标', customAbs !== core.DEFAULT_ICON, customAbs);
+
+const icoBytes = readFileSync(customAbs);
 ok('生成的 ICO 有实际内容', icoBytes.length > 1000, icoBytes.length + 'B');
+
+// 同一张图再设一次，文件名必须一样（用内容 hash 而不是时间戳，不然每点一次就多一个文件）
+const again = await core.setIcon(await tinyPng());
+ok('同一张图重复设置，hash 不变（不堆垃圾文件）',
+  core.iconPath(again) === customAbs, core.iconPath(again));
+
+// 换一张不同的图，文件名必须变，否则缓存还是旧的
+const diff = await core.setIcon(await anotherPng());
+ok('换一张不同的图，文件名跟着变（路径变才能破缓存）',
+  core.iconPath(diff) !== customAbs, core.iconPath(diff));
+ok('旧图标文件被清掉，不越攒越多', !existsSync(customAbs), customAbs);
+ok('预览图也跟着换', core.iconPreviewPath(diff) !== core.iconPreviewPath(custom), core.iconPreviewPath(diff));
 
 /* ================= 4. 还原默认 ================= */
 console.log('\n=== 4. 还原默认 ===');
 
 await core.resetIcon();
 ok('还原后 icon 字段清空', core.loadIdentity().icon === '');
-ok('自定义 ico 被删掉', !existsSync(core.CUSTOM_ICON));
-ok('iconPath() 回到内置 icon.ico', core.iconPath() === core.DEFAULT_ICON);
+ok('还原后 iconPath 回到内置图标', core.iconPath() === core.DEFAULT_ICON, core.iconPath());
+ok('还原后不存在残留的自定义 ico', !core.loadIdentity().icon);
 ok('内置 icon.ico 确实存在（不能还原到一个不存在的文件）', existsSync(core.DEFAULT_ICON));
+
+// 内置图标本身也要是混合格式，否则新装了没换图标的人看到的就是默认蓝图标
+{
+  const b = readFileSync(core.DEFAULT_ICON);
+  const n = b.readUInt16LE(4);
+  let smallDib = true, bigPng = false;
+  for (let i = 0; i < n; i++) {
+    const o = 6 + i * 16;
+    const w = b.readUInt8(o) || 256;
+    const off = b.readUInt32LE(o + 12);
+    const isPng = b.slice(off, off + 4).toString('hex') === '89504e47';
+    const isDib = b.readUInt32LE(off) === 40;
+    if (w >= 256) { if (isPng) bigPng = true; }
+    else if (!isDib) smallDib = false;
+  }
+  ok('内置 icon.ico 也是 DIB+PNG 混合格式', smallDib && bigPng, `smallDib=${smallDib} bigPng=${bigPng}`);
+}
 
 /* ================= 5. 快捷方式脚本读的是文件，不是硬编码 ================= */
 console.log('\n=== 5. 快捷方式脚本不许写死名字和图标 ===');
@@ -163,10 +229,8 @@ console.log('\n=== 7. 页面端渲染 ===');
   ok('有图标预览位', !!d.querySelector('#lookIconBox'));
 }
 
-/* 收尾：把隔离文件清干净 */
-for (const f of [ID_PATH, core.CUSTOM_ICON, core.CUSTOM_ICON_PNG]) {
-  try { unlinkSync(f); } catch {}
-}
+/* 收尾：把隔离文件清干净（自定义图标文件名带 hash，要按前缀扫） */
+cleanIcons();
 
 console.log(`\n通过 ${pass}  失败 ${fail}`);
 console.log(fail === 0 ? 'IDENTITY_OK' : 'HAS_FAIL');

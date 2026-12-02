@@ -103,11 +103,20 @@ for (const [file, args, label, token] of suite) {
 srv.kill();
 await sleep(500);
 
-// 清掉隔离出来的测试数据，别在 .cache 里越积越多
+// 清掉隔离出来的测试数据，别在 .cache 里越积越多。
+// 图标文件名带内容 hash（app-test-<hash>.ico），所以不能只删固定名，要按前缀扫。
 for (const f of ['prefs-test.json', 'progress-test.json', `instance-${PORT}.json`,
                  'identity-test.json', 'app-test.ico', 'app-test.png']) {
   try { unlinkSync(join(HERE, '.cache', f)); } catch {}
 }
+try {
+  const cacheDir = join(HERE, '.cache');
+  for (const f of readdirSync(cacheDir)) {
+    if (/^app-test-[0-9a-f]+\.(ico|png)$/i.test(f)) {
+      try { unlinkSync(join(cacheDir, f)); } catch {}
+    }
+  }
+} catch {}
 
 console.log(failed === 0 ? 'ALL_SUITES_PASS' : `FAILED_SUITES=${failed}`);
 process.exit(failed === 0 ? 0 : 1);

@@ -30,7 +30,7 @@ import {
   loadStore, fromInput, readerPath, fmtWords, envPath,
   loadPrefs, savePrefs, loadProgress, saveProgress, injectTheme, injectIdentity,
   loadIdentity, saveIdentity, setIcon, resetIcon, iconPath, sanitizeName,
-  CUSTOM_ICON_PNG,
+  iconPreviewPath,
 } from './core.mjs';
 import { isValidTheme } from './theme.mjs';
 
@@ -479,14 +479,11 @@ const server = createServer(async (req, res) => {
         return json(res, 200, out);
       }
 
-      // 图标预览。换过图标读 .cache/app.png，否则回退到内置 icon.png。
+      // 图标预览。换过图标用带 hash 的预览图，否则回退到内置 icon.png。
+      // 不能写死 app.png：换图标后的文件名带 hash，写死就永远读到旧图。
       if (method === 'GET' && p === '/api/icon') {
-        const candidates = [CUSTOM_ICON_PNG, join(HERE, 'icon.png')];
-        for (const f of candidates) {
-          if (existsSync(f)) {
-            return serveFile(res, f, 'image/png');
-          }
-        }
+        const f = iconPreviewPath();
+        if (existsSync(f)) return serveFile(res, f, 'image/png');
         res.writeHead(404); return res.end('');
       }
 

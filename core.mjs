@@ -5,10 +5,11 @@
  * 内容来源：番茄 App 客户端接口（非官方开放平台），仅供个人阅读学习使用。
  */
 import { FanqieClient } from 'openfanqie';
-import { readFile, writeFile, mkdir, rename, unlink } from 'node:fs/promises';
+import { readFile, writeFile, mkdir, rename, unlink, readdir } from 'node:fs/promises';
 import { existsSync, readFileSync, writeFileSync, readdirSync } from 'node:fs';
 import { createRequire } from 'node:module';
-import { dirname, join, basename, isAbsolute, relative } from 'node:path';
+import { createHash } from 'node:crypto';
+import { dirname, join, basename, extname, isAbsolute, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { themesCss, themeMeta } from './theme.mjs';
@@ -310,10 +311,46 @@ export function savePrefs(patch = {}) {
  */
 export const IDENTITY_PATH = envPath('FANQIE_IDENTITY', join(CACHE, 'identity.json'));
 
-/** 内置图标（仓库自带）。用户换过图标后改用 app.ico（可被环境变量改到别处，供自检隔离）。 */
+/** 内置图标（仓库自带）。用户换过图标后改用 app-<hash>.ico（可被环境变量改到别处，供自检隔离）。 */
 export const DEFAULT_ICON = join(HERE, 'icon.ico');
 export const CUSTOM_ICON = envPath('FANQIE_ICON', join(CACHE, 'app.ico'));
 export const CUSTOM_ICON_PNG = envPath('FANQIE_ICON_PNG', join(CACHE, 'app.png'));
+
+/**
+ * 换图标必须换文件名，不能老是覆盖 app.ico。
+ *
+ * Windows 的图标缓存是**按路径**记的：路径不变就不会重新解码，哪怕文件内容已经换了。
+ * 真实踩过：改了图标，桌面还是那个蓝底白圆的通用回退图标——因为 explorer 缓存的
+ * 是"这个路径加载失败"这个结论，而路径始终是 .cache/app.ico。
+ * 换成 app-<内容hash>.ico 之后，路径必然变，缓存必然 miss，图标就跟着变了。
+ * 用内容 hash 而不是时间戳：同一张图重复选不会堆一堆文件。
+ */
+function versionedPath(base, hash) {
+  const dir = dirname(base);
+  const ext = extname(base);
+  const stem = basename(base, ext);
+  return join(dir, `${stem}-${hash}${ext}`);
+}
+
+/**
+ * 清掉不用的图标文件：带 hash 的旧版本，以及 v2.1.7 之前那个固定的
+ * app.ico/app.png（全 PNG 帧，本来就被资源管理器拒掉，留着只会占地方）。
+ */
+async function pruneIcons(keep) {
+  const dir = dirname(CUSTOM_ICON);
+  const stem = basename(CUSTOM_ICON, extname(CUSTOM_ICON));
+  const legacy = [CUSTOM_ICON, CUSTOM_ICON_PNG];
+  let files = [];
+  try { files = await readdir(dir); } catch { return; }
+  for (const f of files) {
+    const full = join(dir, f);
+    const isVersioned = f.startsWith(stem + '-') && /\.(ico|png)$/i.test(f);
+    const isLegacy = legacy.includes(full);
+    if (!isVersioned && !isLegacy) continue;
+    if (keep.includes(full)) continue;
+    try { await unlink(full); } catch {}
+  }
+}
 
 /** 存进 identity.json 的路径尽量写成相对项目根，整目录拷走也不断链。 */
 function storedPath(abs) {
@@ -349,6 +386,21 @@ export function iconPath(id = loadIdentity()) {
   return DEFAULT_ICON;
 }
 
+/**
+ * 自定义图标的 PNG 预览（界面上那个小图）。
+ * 换图标后的 ICO 文件名带 hash，所以预览图也跟着带 hash，不能再去读固定的 app.png。
+ */
+export function iconPreviewPath(id = loadIdentity()) {
+  if (id.icon) {
+    const icoAbs = isAbsolute(id.icon) ? id.icon : join(HERE, id.icon);
+    if (existsSync(icoAbs)) {
+      const png = icoAbs.replace(/\.ico$/i, '.png');
+      if (existsSync(png)) return png;
+    }
+  }
+  return join(HERE, 'icon.png');
+}
+
 let identityChain = Promise.resolve();
 
 export function saveIdentity(patch = {}) {
@@ -374,12 +426,13 @@ export function saveIdentity(patch = {}) {
   return identityChain;
 }
 
-/** 还原成内置图标：删掉自定义文件，快捷方式回到 icon.ico */
+/** 还原成内置图标：删掉所有自定义图标，快捷方式回到 icon.ico */
 export async function resetIcon() {
   await saveIdentity({ icon: '' });
   for (const f of [CUSTOM_ICON, CUSTOM_ICON_PNG]) {
     try { await unlink(f); } catch {}
   }
+  await pruneIcons([]);
   return loadIdentity();
 }
 
@@ -388,9 +441,20 @@ export async function setIcon(input) {
   const { makeIco, makePreviewPng } = await import('./app-icon.mjs');
   await mkdir(dirname(CUSTOM_ICON), { recursive: true });
   const ico = await makeIco(input);
-  await writeFile(CUSTOM_ICON, ico);
-  await writeFile(CUSTOM_ICON_PNG, await makePreviewPng(input));
-  return saveIdentity({ icon: storedPath(CUSTOM_ICON) });
+
+  // 文件名带上内容的 hash，保证每次换图标路径都不一样 —— 否则 Windows
+  // 图标缓存按路径记，覆盖同名文件后桌面还是旧图（甚至还是加载失败的灰图标）。
+  const hash = createHash('sha1').update(ico).digest('hex').slice(0, 10);
+  const icoPath = versionedPath(CUSTOM_ICON, hash);
+  const pngPath = versionedPath(CUSTOM_ICON_PNG, hash);
+
+  await writeFile(icoPath, ico);
+  await writeFile(pngPath, await makePreviewPng(input));
+
+  // 上一版的文件留着没用，顺手清掉，别让 .cache 越攒越多
+  await pruneIcons([icoPath, pngPath]);
+
+  return saveIdentity({ icon: storedPath(icoPath) });
 }
 
 /* ---------- 阅读进度 ----------

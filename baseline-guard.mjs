@@ -343,6 +343,15 @@ check('自检能彻底关掉快捷方式重建',
   /FANQIE_NO_SHORTCUT/.test(psSrc) &&
   /FANQIE_NO_SHORTCUT/.test(read('look-ui-test.mjs')),
   '服务端、脚本、UI 测试三处都要认这个开关，否则跑测试会重写用户桌面图标');
+// v2.1.7 补：ICO 帧格式。全 PNG 帧会被资源管理器拒掉整个图标，
+// 桌面直接显示蓝底白圆的默认图标（用户报的「换了图标怎么长这样」）。
+const icoSrc = read('app-icon.mjs');
+check('ICO 小尺寸用 DIB 帧（全 PNG 会被资源管理器拒绝）',
+  /rgbaToDib/.test(icoSrc) && /PNG_MAX\s*=\s*256/.test(icoSrc),
+  '只塞 PNG 帧的话，桌面图标会退回系统默认图标');
+check('换图标生成带 hash 的新文件名（否则图标缓存不失效）',
+  /versionedPath/.test(coreSrc) && /createHash/.test(coreSrc),
+  '路径不变时 Windows 按路径缓存，换了内容桌面还是旧图');
 
 /* ---------- 输出 ---------- */
 console.log('\n=== 功能完整性守卫 ===\n');
